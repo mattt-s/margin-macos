@@ -103,17 +103,9 @@ import AppKit
     active = text
     let p = preferences()
     let normalized = isWord(text) ? normalizedWord(text) : text
-    let key = CacheStore.key(["native-kokoro-v1-currency1", normalized, p.voice, p.speed])
+    let key = CacheStore.key(["native-kokoro-web-fp32-v1", normalized, p.voice, p.speed])
     do {
       if let wav = cache.get("audio", key, p) {
-        try play(wav)
-        return
-      }
-      // Previously generated WAV files can still be played without synthesis.
-      let legacy = CacheStore.key([
-        "onnx-community/Kokoro-82M-v1.0-ONNX", "4685882", normalized, p.voice, p.speed,
-      ])
-      if let wav = cache.get("audio", legacy, p) {
         try play(wav)
         return
       }

@@ -18,7 +18,7 @@
 
 1. [Speech.swift](Sources/Speech.swift) 首先查询 WAV 缓存。命中直接交给 AVAudioPlayer。
 2. 未命中时启动随包的 MarginSpeech 子进程。请求通过 stdin 逐行发送 JSON，包括 UUID、文本、音色和语速。子进程在专用临时目录写 WAV，通过 stdout 返回对应 UUID。一次只执行一个任务。
-3. [原生 helper](SpeechHelper/main.swift) 调用 sherpa-onnx 的 C API 进行 Kokoro v1.0 量化 CPU 推理。切换英美音时重新创建对应词典和发音器。六种音色共用模型。英式使用运行库词条 en，美式使用 en-us。[金额展开](SpeechHelper/Currency.swift) 在生成音素前处理美元与英镑。
+3. [原生 helper](SpeechHelper/main.swift) 用 eSpeak NG 在本地把文本转换成音素，再用旧版 tokenizer 词表生成 token。Swift 从选定音色向量中取对应行，将 token、音色和语速送入 ONNX Runtime 的 CPU 会话，使用原 WebKit 版的 Kokoro FP32 权重。金额在生成音素前展开。新的 FP32 缓存键使旧版录音保留到过期，同时避免用它们替代新的合成结果。
 4. 生成中按 Stop 会终止子进程，播放中按 Stop 停止播放器。播放结束后按设置保留 helper，默认 5 分钟、最短 30 秒。一次性定时器与系统唤醒通知复查截止时间。结果按任务及进程身份匹配，防止过期回调影响下一次播放。
 
 ## 旧数据与构建

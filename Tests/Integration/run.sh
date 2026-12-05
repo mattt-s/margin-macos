@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."
 root=$PWD
 scratch=$(mktemp -d)
 bundle="$scratch/Margin Verification.app"
-ditto ".build/Margin Development.app" "$bundle"
+ditto "${1:-.build/Margin Development.app}" "$bundle"
 plutil -replace CFBundleIdentifier -string "local.margin.native-test.$(uuidgen)" "$bundle/Contents/Info.plist"
 swiftc -swift-version 5 -O -target arm64-apple-macos13 Tests/Integration/main.swift Sources/AppDelegate.swift Sources/Reader.swift Sources/Speech.swift Sources/Store.swift Sources/Views.swift Sources/Ollama.swift Sources/PartialResult.swift -o "$bundle/Contents/MacOS/Margin"
 codesign --force --sign - "$bundle"
