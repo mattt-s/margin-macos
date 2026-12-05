@@ -1,15 +1,31 @@
 # Margin for macOS
 
-打开 `Margin.app`，点击菜单栏的 Margin 图标，从 **设置** 中 选择本机 Ollama 中已安装的聊天模型。使用全局快捷键（默认 Control + Option + M）打开输入框，可直接按 Command + V 粘贴文本。Enter 提交，Shift + Enter 换行，Esc、右上角关闭按钮或点击窗外收起。拖动浅绿色标题栏或 Margin 标题可以移动浮窗。设置页只提供一个全局快捷键。
+Margin 是 Apple Silicon Mac 上的英语阅读助手，支持 macOS 13 及以上版本。在菜单栏点 Margin 图标进入设置，连接本机 Ollama 并选择已安装的聊天模型。使用全局快捷键（默认 Control + Option + M）在指针附近打开输入框。两个版本同时运行时，可以在开发版设置里绑定另一组快捷键。
 
-## 讲解与发音
+输入或粘贴英文，Enter 提交，Shift + Enter 换行。单词讲解含词性、词义和三组双语例句，句子讲解含翻译、短语、语法和句型。可以选中文字复制、播放原文或例句发音、在底部继续追问。拖动绿色标题栏移动浮窗，按 Esc、点关闭按钮或窗外收起。
 
-单词讲解包括中文词义、词性和三个双语例句。短语和句子每次重新生成翻译、结构和语法。结果卡支持流式显示、追问和停止发音。选中讲解或例句后，按 Command + C 即可复制。设置页可切换中英文界面、讲解简繁体、六种 Kokoro 英语音色与三档语速，分别管理文字与发音缓存。
+设置窗口可切换界面语言、讲解简繁体、六种美式或英式 Kokoro 音色、语速、空闲时限，分别管理单词和音频缓存。语音可以离线使用。文字讲解需要本机 Ollama 正在运行。
 
-Kokoro 使用应用内置模型生成 WAV，由 AVAudioPlayer 播放。语音 Worker 在播放结束后进入空闲状态。AppKit 定时器和系统唤醒通知均会复查当前截止时间。空闲时间默认 5 分钟，最短 30 秒，也会作为下一次 Ollama 推理的 keep_alive。桌面版的设置和缓存独立于浏览器扩展。
+## 构建与试用
 
-## 构建
+在 Apple Silicon Mac 上安装 Xcode 命令行工具，从仓库根目录执行：
 
-在 Apple Silicon Mac 上安装 Xcode 或命令行工具后运行 `./build.sh`。首次构建会从固定的上游版本下载约 418 MB 的 Kokoro 权重并校验 SHA-256。之后构建复用已校验的本地文件。Swift 源码位于 `Sources/`，界面、推理脚本、固定版本的 Kokoro 模型、音色及 ONNX 浏览器运行库位于 `Resources/`。构建将本地资源一起打包并进行本机临时签名。
+~~~sh
+./build.sh --development
+open ".build/Margin Development.app"
+~~~
 
-AppKit 管理全屏浮窗、快捷键、设置窗口与音频播放。内置的只读 HTTP 服务仅监听 127.0.0.1，以稳定的本机来源向 WebKit 提供随包资源；设置与缓存保存在该应用的 WebKit 数据存储中。Ollama 请求仅允许使用 localhost 或 127.0.0.1 上的 HTTP 服务。
+开发版使用独立的应用标识、快捷键和数据目录。首次构建下载固定版本的原生运行库与量化模型，并校验 SHA-256。默认保存在 .build/dependencies；也可以通过 MARGIN_NATIVE_DEPS 指向已有下载目录。构建后的应用已包含推理所需资源，可在断网时发音。
+
+运行 `./build.sh` 生成保留原应用标识的 `Margin.app`。升级前退出旧版本，再替换 Applications 里的应用。第一次启动会迁移旧版偏好和兼容的缓存。打包采用本机临时签名。
+
+## 验证
+
+~~~sh
+./build.sh --development
+codesign --verify --deep --strict ".build/Margin Development.app"
+sh Tests/Integration/run.sh
+sh Tests/Migration/run.sh
+~~~
+
+集成测试会打开独立测试窗口、请求本机模拟 Ollama 并实际播放音频。迁移测试只使用临时创建的旧版数据。架构和维护入口见 [ARCHITECTURE.md](ARCHITECTURE.md) 和 [AGENTS.md](AGENTS.md)。

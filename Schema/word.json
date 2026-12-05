@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "mode": {
+      "const": "word",
+      "type": "string"
+    },
+    "meaning": {
+      "type": "string"
+    },
+    "partOfSpeech": {
+      "type": "string"
+    },
+    "examples": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "properties": {
+          "english": {
+            "type": "string"
+          },
+          "chinese": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "english",
+          "chinese"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "mode",
+    "meaning",
+    "partOfSpeech",
+    "examples"
+  ],
+  "additionalProperties": false
+}

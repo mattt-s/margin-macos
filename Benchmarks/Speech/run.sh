@@ -25,7 +25,7 @@ base=https://github.com/k2-fsa/sherpa-onnx/releases/download
 fetch runtime-v1.tar.bz2 "$base/v1.12.20/$pkg.tar.bz2" ee78b87028e42e461cd828ce4a4fdcaed602b659a811cd104c4219aecf0a0290
 fetch model.tar.bz2 "$base/tts-models/$model.tar.bz2" 72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653
 sh "$root/scripts/prepare-models.sh"
-swiftc -swift-version 5 -O -target arm64-apple-macos13 "$here/Native/main.swift" \
+swiftc -swift-version 5 -O -target arm64-apple-macos13 "$here/Native/main.swift" "$root/SpeechHelper/Currency.swift" \
     -import-objc-header "$pkg/include/sherpa-onnx/c-api/c-api.h" \
     -L "$pkg/lib" -lsherpa-onnx-c-api -Xlinker -rpath -Xlinker "$work/$pkg/lib" -o native-benchmark
 swiftc -O "$here/Web/main.swift" "$root/Sources/AssetServer.swift" -o web-benchmark

@@ -1,0 +1,62 @@
+{
+  "type": "object",
+  "properties": {
+    "mode": {
+      "const": "sentence",
+      "type": "string"
+    },
+    "translation": {
+      "type": "string"
+    },
+    "phrases": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "type": "object",
+        "properties": {
+          "phrase": {
+            "type": "string"
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "explanation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "phrase",
+          "meaning",
+          "explanation"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "structure": {
+      "type": "string"
+    },
+    "grammar": {
+      "type": "string"
+    },
+    "pattern": {
+      "type": "string"
+    },
+    "patternExample": {
+      "type": "string"
+    },
+    "patternTranslation": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "mode",
+    "translation",
+    "phrases",
+    "structure",
+    "grammar",
+    "pattern",
+    "patternExample",
+    "patternTranslation"
+  ],
+  "additionalProperties": false
+}

@@ -36,6 +36,11 @@ final class AssetServer {
     }
     listener.start(queue: queue)
   }
+  func stop() {
+    listener.stateUpdateHandler = nil
+    listener.newConnectionHandler = nil
+    listener.cancel()
+  }
   private func receive(_ c: NWConnection, _ previous: Data) {
     c.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, done, error in
       var bytes = previous

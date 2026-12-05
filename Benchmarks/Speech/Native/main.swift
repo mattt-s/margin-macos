@@ -35,7 +35,7 @@ func synthesize() throws {
   config.model.kokoro.data_dir = try pin(directory.appendingPathComponent("espeak-ng-data").path)
   config.model.kokoro.lexicon = try pin(
     directory.appendingPathComponent(british ? "lexicon-gb-en.txt" : "lexicon-us-en.txt").path)
-  config.model.kokoro.lang = try pin(british ? "en-gb" : "en-us")
+  config.model.kokoro.lang = try pin(british ? "en" : "en-us")
   config.model.kokoro.length_scale = 1
   config.max_num_sentences = 1
   let start = ProcessInfo.processInfo.systemUptime
@@ -43,7 +43,10 @@ func synthesize() throws {
     throw ProbeError("Could not load Kokoro")
   }
   defer { SherpaOnnxDestroyOfflineTts(engine) }
-  guard let audio = SherpaOnnxOfflineTtsGenerate(engine, args[4], speaker, speed) else {
+  guard
+    let audio = SherpaOnnxOfflineTtsGenerate(
+      engine, Currency.expanded(args[4], british: british), speaker, speed)
+  else {
     throw ProbeError("Synthesis failed")
   }
   defer { SherpaOnnxDestroyOfflineTtsGeneratedAudio(audio) }
