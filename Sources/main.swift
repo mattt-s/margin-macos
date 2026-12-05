@@ -9,6 +9,23 @@ final class InputPanel: NSPanel {
   var dismissed: (() -> Void)?
   private var monitors: [Any] = []
 
+  private var mouseDownEvent: NSEvent?
+
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown: mouseDownEvent = event
+    case .leftMouseUp: mouseDownEvent = nil
+    default: break
+    }
+    super.sendEvent(event)
+  }
+
+  func dragFromHeader() {
+    guard isVisible, let event = mouseDownEvent, NSEvent.pressedMouseButtons & 1 != 0 else { return }
+    mouseDownEvent = nil
+    performDrag(with: event)
+  }
+
   func watchOutsideClicks() {
     guard monitors.isEmpty else { return }
     let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
@@ -33,9 +50,24 @@ final class InputPanel: NSPanel {
     }
   }
 
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+    if event.type == .keyDown, modifiers == .command {
+      let action: Selector
+      switch event.charactersIgnoringModifiers?.lowercased() {
+      case "c": action = #selector(NSText.copy(_:))
+      case "v": action = #selector(NSText.paste(_:))
+      default: return super.performKeyEquivalent(with: event)
+      }
+      if firstResponder?.tryToPerform(action, with: self) == true { return true }
+    }
+    return super.performKeyEquivalent(with: event)
+  }
+
   override func orderOut(_ sender: Any?) {
     monitors.forEach { NSEvent.removeMonitor($0) }
     monitors.removeAll()
+    mouseDownEvent = nil
     super.orderOut(sender)
     dismissed?()
   }
@@ -98,7 +130,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     menu.addItem(
       withTitle: "退出 Margin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    statusItem.button?.title = "Margin"
+    if let button = statusItem.button {
+      if let url = Bundle.main.url(forResource: "Margin", withExtension: "icns"),
+         let icon = NSImage(contentsOf: url) {
+        icon.size = NSSize(width: 20, height: 20)
+        button.image = icon
+      } else {
+        button.title = "Margin"
+      }
+      button.toolTip = "Margin"
+      button.setAccessibilityLabel("Margin")
+    }
     statusItem.menu = menu
 
     preferences.title = "Margin · 设置"
@@ -354,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     case "shortcut":
       settings.makeKeyAndOrderFront(nil)
       feedback.stringValue = "当前快捷键  " + shortcutName
+    case "dragHeader": panel.dragFromHeader()
     case "close": panel.orderOut(nil)
     case "settings": showSettings()
     case "result":

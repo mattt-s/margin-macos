@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>local.margin.ShortcutDemo</string>
-<key>CFBundleName</key><string>Margin Demo</string>
+<key>CFBundleDisplayName</key><string>Margin</string>
+<key>CFBundleName</key><string>Margin</string>
 <key>CFBundleIconFile</key><string>Margin.icns</string>
-<key>CFBundleExecutable</key><string>MarginDemo</string>
+<key>CFBundleExecutable</key><string>Margin</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>

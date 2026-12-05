@@ -7,6 +7,13 @@ function clear(){cancelAnalysis();cancelSpeech();panel.querySelector('.body')?.r
 window.closeLookup=clear;
 window.openInput=()=>{window.desktop.stop();clear();settings.hidden=true;panel.hidden=false;form.hidden=false;field.value='';field.focus()};
 window.openSettings=()=>{clear();panel.hidden=true;settings.hidden=false;if(!settings.hasAttribute('src'))settings.src='options.html'};
+const header = panel.querySelector('header');
+header.addEventListener('mousedown', event => {
+  if (event.button === 0 && !event.target.closest('button') && event.isTrusted) {
+    event.preventDefault();
+    native('dragHeader');
+  }
+});
 document.querySelector('#settings').onclick=()=>native('settings');
 document.querySelector('#close').onclick=()=>native('close');
 document.addEventListener('keydown',e=>{if(e.isComposing||e.keyCode===229)return;if(e.key==='Escape'){native('close');e.preventDefault()}else if(e.target===field && e.key==='Enter'&&!e.shiftKey){e.preventDefault();form.requestSubmit()}});

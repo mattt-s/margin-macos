@@ -28,7 +28,7 @@
 
 ```sh
 ./build.sh
-codesign --verify --strict "Margin Demo.app"
+codesign --verify --strict "Margin.app"
 ```
 
 构建需要 Apple Silicon 目标的 Swift 工具链和 macOS SDK。更新后退出旧菜单栏进程，再打开新构建。桌面目录目前没有独立的自动化测试套件；扩展的 npm 测试覆盖不了 AppKit、WebKit 与原生播放之间的交互。
