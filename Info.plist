@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.margin.ShortcutDemo</string>
+<key>CFBundleIdentifier</key><string>local.margin.App</string>
 <key>CFBundleDisplayName</key><string>Margin</string>
 <key>CFBundleName</key><string>Margin</string>
 <key>CFBundleIconFile</key><string>Margin.icns</string>
