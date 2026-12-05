@@ -14,9 +14,20 @@ Margin 是 Apple Silicon Mac 上的英语阅读助手，支持 macOS 13 及以�
 ./build.sh
 ~~~
 
-构建生成项目根目录的 Margin.app。退出正在运行的 Margin，再将新应用放入 Applications。首次构建下载固定版本的原生运行库和原始 Kokoro FP32 权重，并校验 SHA-256。默认依赖目录为 .build/dependencies，可通过 MARGIN_NATIVE_DEPS 指定已有下载目录。
+构建生成项目根目录的 `Margin.app`，可以直接打开。也可以退出 Margin 后，将应用移到 `/Applications`。首次构建下载固定版本的原生运行库和原始 Kokoro FP32 权重，并校验 SHA-256。默认依赖目录为 `.build/dependencies`，可通过 `MARGIN_NATIVE_DEPS` 指定已有下载目录。
 
 原生版使用独立的应用标识和数据目录。首次打开时，在设置中选择本机 Ollama 模型和快捷键。应用包含离线发音所需资源，构建使用本机临时签名。
+
+## 本机数据与卸载
+
+正式应用的 Bundle ID 是 `local.margin.App`。
+
+| 数据 | 位置 |
+|---|---|
+| 设置和全局快捷键 | `~/Library/Preferences/local.margin.App.plist` |
+| 单词讲解和语音缓存 | `~/Library/Application Support/local.margin.App/cache.sqlite` |
+
+只想清理缓存时，可在 Margin 设置中分别清空单词缓存和语音缓存。卸载时先退出 Margin，再将 `Margin.app` 移到废纸篓。若也要删除设置和缓存，可删除上表中的偏好文件和整个 `~/Library/Application Support/local.margin.App/` 目录。Ollama 的模型由 Ollama 单独管理。
 
 ## 验证
 

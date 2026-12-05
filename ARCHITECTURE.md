@@ -12,15 +12,15 @@
 
 [Ollama.swift](Sources/Ollama.swift) 使用 URLSession，只允许本机 HTTP 和固定接口，拒绝重定向。模型能力和 thinking 取值来自 /api/show。聊天按 NDJSON 读取；[PartialResult.swift](Sources/PartialResult.swift) 从 JSON 前缀提取可展示的字段。最终结果按模式、必要字段、例句数量等单独校验。结构通过不能保证内容质量。真实聊天请求使用当前空闲设置计算 keep_alive，缓存命中不会延长 Ollama 驻留。
 
-原生设置写入 UserDefaults。应用标识为 local.margin.App。[Store.swift](Sources/Store.swift) 在应用 Application Support 子目录中使用 SQLite 保存单词与 WAV。每类最多 500 条；按访问顺序、期限和容量淘汰，设置显示最新 10 条。清理或改变策略会使旧的在途写入失效。
+应用使用包内声明的标识 `local.margin.App`。UserDefaults 保存在 `~/Library/Preferences/local.margin.App.plist`，其中 `nativePreferences` 保存设置，`shortcut` 保存快捷键。[Store.swift](Sources/Store.swift) 使用 `~/Library/Application Support/local.margin.App/cache.sqlite` 保存单词与 WAV。每类最多 500 条；按访问顺序、期限和容量淘汰，设置显示最新 10 条。清理或改变策略会使旧的在途写入失效。
 
 ## 原生发音
 
 1. [Speech.swift](Sources/Speech.swift) 首先查询 WAV 缓存。命中直接交给 AVAudioPlayer。
 2. 未命中时启动随包的 MarginSpeech 子进程。请求通过 stdin 逐行发送 JSON，包括 UUID、文本、音色和语速。子进程在专用临时目录写 WAV，通过 stdout 返回对应 UUID。一次只执行一个任务。
-3. [原生 helper](SpeechHelper/main.swift) 用 eSpeak NG 在本地把文本转换成音素，再用旧版 tokenizer 词表生成 token。Swift 从选定音色向量中取对应行，将 token、音色和语速送入 ONNX Runtime 的 CPU 会话，使用原 WebKit 版的 Kokoro FP32 权重。金额在生成音素前展开。缓存键包含模型版本、文本、音色和语速。
+3. [原生 helper](SpeechHelper/main.swift) 用 eSpeak NG 在本地把文本转换成音素，再用 Kokoro tokenizer 词表生成 token。Swift 从选定音色向量中取对应行，将 token、音色和语速送入 ONNX Runtime 的 CPU 会话，使用原始 Kokoro FP32 权重。金额在生成音素前展开。缓存键包含模型版本、文本、音色和语速。
 4. 生成中按 Stop 会终止子进程，播放中按 Stop 停止播放器。播放结束后按设置保留 helper，默认 5 分钟、最短 30 秒。一次性定时器与系统唤醒通知复查截止时间。结果按任务及进程身份匹配，防止过期回调影响下一次播放。
 
 ## 构建
 
-[build.sh](build.sh) 针对 arm64、macOS 13 编译原生主程序和语音子进程。依赖和权重的固定来源及校验值位于 scripts。设置写入新应用的 UserDefaults，缓存写入相应的 Application Support 目录。
+[build.sh](build.sh) 针对 arm64、macOS 13 编译原生主程序和语音子进程。产物为项目根目录的 `Margin.app`。默认依赖目录为 `.build/dependencies`，依赖和权重的固定来源及校验值位于 `scripts/`。

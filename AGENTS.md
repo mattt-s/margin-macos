@@ -8,7 +8,7 @@
 | 讲解与设置 | Sources/Reader.swift、Sources/Ollama.swift、Sources/PartialResult.swift 和 Schema。检查 word、sentence、follow-up、取消、输入上限和最终结构校验。保持本机 HTTP 限制。设置新增文案覆盖中英文。 |
 | 缓存 | Sources/Store.swift。保留两类缓存独立的 epoch、清理与容量限制。 |
 | 语音 | SpeechHelper 与 Sources/Speech.swift。验证美英音、货币、三档语速、缓存命中、停止和空闲释放。检查主程序与 helper 的合计物理内存；设置不能预加载模型。 |
-| 构建与资源 | build.sh 和 scripts/prepare-native.sh。固定依赖与校验值，保留许可证，打包后核对嵌套签名和部署目标。 |
+| 构建与资源 | `build.sh` 和 `scripts/prepare-*.sh`。正式产物为 `Margin.app`，Bundle ID 为 `local.margin.App`。固定依赖与校验值，保留许可证，打包后核对嵌套签名和部署目标。 |
 
 运行 `./build.sh`，再运行 Tests/Integration/run.sh。金额测试可将 SpeechHelper/Currency.swift 与 Tests/Currency/main.swift 编译成一个临时可执行文件运行。
 
