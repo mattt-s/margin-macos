@@ -5,10 +5,13 @@ MainActor.assumeIsolated {
   let application = NSApplication.shared
   application.setActivationPolicy(.accessory)
   do {
+    guard let identifier = Bundle.main.bundleIdentifier else {
+      throw MarginError("Margin is missing its application identifier.")
+    }
     let directory = try FileManager.default.url(
       for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
     )
-    .appendingPathComponent(Bundle.main.bundleIdentifier ?? "local.margin.dev")
+    .appendingPathComponent(identifier)
     let cache = try CacheStore(directory: directory)
     let model = Reader(cache: cache)
     let delegate = AppDelegate(model: model)
