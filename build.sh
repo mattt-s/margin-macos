@@ -4,11 +4,16 @@ cd "$(dirname "$0")"
 root=$PWD
 target="$root/Margin.app"
 identifier=local.margin.ShortcutDemo
+name=Margin
 if [ "${1:-}" = "--development" ]; then
     target="$root/.build/Margin Development.app"
     identifier=local.margin.NativeDevelopment
+elif [ "${1:-}" = "--native" ]; then
+    target="$root/Margin-Native.app"
+    identifier=local.margin.NativeDevelopment
+    name=Margin-Native
 elif [ "$#" -ne 0 ]; then
-    echo 'usage: ./build.sh [--development]' >&2; exit 2
+    echo 'usage: ./build.sh [--development|--native]' >&2; exit 2
 fi
 mkdir -p .build
 deps=${MARGIN_NATIVE_DEPS:-"$root/.build/dependencies"}
@@ -23,6 +28,8 @@ bundle="$stage/Margin.app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources/Kokoro" "$bundle/Frameworks" "$bundle/PlugIns"
 cp Info.plist "$bundle/Info.plist"
 plutil -replace CFBundleIdentifier -string "$identifier" "$bundle/Info.plist"
+plutil -replace CFBundleDisplayName -string "$name" "$bundle/Info.plist"
+plutil -replace CFBundleName -string "$name" "$bundle/Info.plist"
 cp Artwork/Margin.icns Schema/*.json "$bundle/Resources/"
 cp "$model"/model.int8.onnx "$model"/voices.bin "$model"/tokens.txt "$model"/lexicon-*-en.txt "$model"/LICENSE "$bundle/Resources/Kokoro/"
 ditto "$model/espeak-ng-data" "$bundle/Resources/Kokoro/espeak-ng-data"
