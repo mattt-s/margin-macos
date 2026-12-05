@@ -1,0 +1,6 @@
+Kokoro-82M-v1.0-ONNX
+Source: https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX
+Pinned revision: 4685882
+Original model: https://huggingface.co/hexgrad/Kokoro-82M
+License: Apache-2.0
+GPU (fp32) and CPU (q8) weights are shipped unchanged.

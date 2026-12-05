@@ -1,0 +1,35 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Margin</title><style>
+*{box-sizing:border-box}html,body{margin:0;background:transparent;color:#243a35;font:14px/1.45 -apple-system,sans-serif}button{cursor:pointer}iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:#fffef9}[hidden]{display:none!important}
+    .trigger{position:fixed;display:flex;align-items:center;gap:7px;padding:8px 13px;background:#214e42;color:#fff;border:1px solid #356451;border-radius:22px;box-shadow:0 4px 18px #152e3433;font-size:13px;font-weight:600;white-space:nowrap}
+    .trigger span{font:italic 20px Georgia,serif;color:#e8c383}.panel{position:fixed;inset:0;height:100%;width:100%;display:flex;flex-direction:column;overflow:hidden;background:#fffef9;border:1px solid #dedfd3;border-radius:18px;box-shadow:0 14px 60px #203d3929;text-align:left;color:#243a35}
+    header{flex:none;padding:5px 12px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #ecece2;position:sticky;top:0;background:#fffef9;z-index:1}
+    .brand{font:italic 20px Georgia,serif}.tools{display:flex;gap:4px}.icon{border:0;background:transparent;color:#6e7d74;font-size:19px;width:28px;height:28px;border-radius:8px}.icon:hover{background:#edf1e7}
+    .body{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:10px 12px 12px;overflow-wrap:anywhere}
+    .selection-bar,.example{display:grid;grid-template-columns:minmax(0,1fr) 74px;column-gap:8px;align-items:start}
+    .selection-bar{margin-bottom:8px}
+    .selection,.example .english{grid-area:1 / 1}.selection{font:22px/1.25 Georgia,"Songti SC",serif}.selection.sentence{font-size:18px}
+    .selection-bar .part,.selection-bar .meaning,.example .chinese{grid-area:2 / 1;align-self:baseline}
+    .speech-control{display:contents}
+    .listen,.secondary{min-height:28px;padding:3px 8px;border:1px solid #dce1d5;border-radius:14px;white-space:nowrap;font-size:12px;color:#526451;background:transparent}
+    .listen{grid-area:1 / 2;width:100%;border-color:#cfdcc4;background:#edf3e5;color:#42613b}.listen[data-speaking]{background:#dce9cc}
+    .speech-status,.part{font-size:12px;line-height:1.5;color:#64745a}
+    .speech-status{grid-area:2 / 2;align-self:baseline;text-align:center;white-space:nowrap}
+    .speech-status:empty::before{content:"\00a0"}
+    .speech-error{font-size:12px;color:#956448}.speech-error:not(:empty){margin-bottom:6px}
+    h3{font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin:12px 0 4px;color:#61735b}
+    p{margin:3px 0;font-size:14px;line-height:1.5}.meaning{font-size:17px;color:#214e42}
+    .example{padding:5px 0;border-top:1px solid #ecece2}
+    .example p,.selection-bar .meaning{margin:0}
+    .english{color:#263a36}.chinese{font-size:13px;color:#627061}.phrase{margin:6px 0}.phrase strong{font-weight:600}.phrase .chinese{margin-inline-start:6px}
+    .structure{background:#f0f3e9;border-radius:8px;padding:6px 8px;font-size:13px;white-space:pre-wrap}
+    .composer{flex:none;display:flex;align-items:center;gap:8px;padding:8px 12px;border-top:1px solid #dedfd3;background:#fffef9}
+    .composer input{flex:1;min-width:0;font:inherit;color:#243a35;background:white;border:1px solid #cfd8ca;border-radius:8px;padding:7px 9px}.composer input:focus-visible{outline:2px solid #52745c}
+    .lookup textarea{flex:1;min-width:0;resize:none;font:inherit;color:inherit;border:1px solid #cfd8ca;border-radius:8px;padding:7px 9px}.lookup .composer{border-top:0}
+    .composer .action{margin:0}.turn{margin-top:10px;border-top:1px solid #dedfd3;padding-top:8px}.question,.reply{white-space:pre-wrap}.question{font-weight:600}
+    .loading{display:flex;align-items:center;gap:7px;padding:6px 0;color:#64745a}.spinner{flex:none;width:14px;height:14px;border:2px solid #dce4d2;border-top-color:#366448;border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+    .error{background:#faf0e5;color:#815439;padding:8px;border-radius:8px;font-size:13px}.action{border:0;border-radius:8px;background:#214e42;color:white;padding:6px 9px;margin:6px 4px 0 0;font-size:13px}.foot{font-size:11px;color:#687660;margin-top:8px}button:disabled{opacity:.55;cursor:wait}@media(prefers-reduced-motion:reduce){.spinner{animation:none}}
+</style></head><body>
+<section class="panel lookup" role="dialog" aria-label="Margin">
+<header><span class="brand">Margin</span><div><button class="icon" id="settings" aria-label="Settings">⚙</button><button class="icon" id="close" aria-label="Close">×</button></div></header>
+<form id="entry" class="composer"><textarea rows="2" maxlength="3000" required placeholder="Type a word or sentence…" aria-label="Word or sentence"></textarea><button class="action">Explain</button></form>
+</section><iframe hidden title="Margin settings"></iframe><script type="module" src="panel.js"></script></body></html>
