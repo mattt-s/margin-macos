@@ -1,4 +1,5 @@
 import AppKit
+import Carbon
 import SwiftUI
 
 func footprint(_ pid: Int32) -> UInt64 {
@@ -71,6 +72,11 @@ func footprint(_ pid: Int32) -> UInt64 {
   // Outside clicks during use of the Mac legitimately dismiss the popup and cancel speech.
   // Close it before exercising the shared speech service independently of foreground apps.
   delegate.panel.orderOut(nil)
+  delegate.panel.dismissed = nil
+  if let hotKey = delegate.hotKey {
+    UnregisterEventHotKey(hotKey)
+    delegate.hotKey = nil
+  }
   for (index, voice) in Preferences.voices.enumerated() {
     model.prefs.speed = [1, 0.75, 1.25][index % 3]
     model.prefs.voice = voice
@@ -107,7 +113,9 @@ func footprint(_ pid: Int32) -> UInt64 {
         return model.speech.active == nil
       })
       guard model.speech.loaded, model.speech.error.isEmpty, peak > idle + 100_000_000 else {
-        throw MarginError("Synthesis or footprint measurement failed. " + model.speech.error)
+        throw MarginError(
+          "Speech benchmark failed for \(text): loaded=\(model.speech.loaded), peak=\(peak), error=\(model.speech.error)"
+        )
       }
       peaks.append(peak)
     }
