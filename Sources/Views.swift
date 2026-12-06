@@ -241,9 +241,10 @@ struct SettingsView: View {
         }
         if !speech.error.isEmpty { Text(speech.error).foregroundColor(.red) }
         HStack {
-          Text(m.t("Release models after idle minutes", "模型空闲释放时间（分钟）"))
+          let label = m.t("Release models after idle minutes", "模型空闲释放时间（分钟）")
+          Text(label).accessibilityHidden(true)
           TextField(
-            "5.0",
+            label,
             value: Binding(
               get: { m.prefs.speechIdleMinutes },
               set: {
@@ -251,7 +252,7 @@ struct SettingsView: View {
                   m.prefs.speechIdleMinutes = min(1440, max(0.5, ($0 * 10).rounded() / 10))
                 }
               }), format: .number.precision(.fractionLength(1))
-          ).frame(width: 75)
+          ).labelsHidden().frame(width: 75)
         }
       }
       ForEach(["text", "audio"], id: \.self) { kind in

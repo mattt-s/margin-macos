@@ -81,8 +81,9 @@ final class Ollama {
     c.timeoutIntervalForResource = 180
     return URLSession(configuration: c, delegate: LocalOnly(), delegateQueue: nil)
   }()
-  private func request(_ base: String, _ path: String, _ body: [String: Any]? = nil) throws
-    -> URLRequest
+  private func request(
+    _ base: String, _ path: String, _ body: [String: Any]? = nil, orderedFormat: Data? = nil
+  ) throws -> URLRequest
   {
     let base = try Self.address(base)
     guard let url = URL(string: base + path) else { throw MarginError("Invalid local URL.") }
@@ -91,7 +92,16 @@ final class Ollama {
     if let body {
       r.httpMethod = "POST"
       r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      r.httpBody = try JSONSerialization.data(withJSONObject: body)
+      var payload = try JSONSerialization.data(withJSONObject: body)
+      if let orderedFormat {
+        // Ollama's structured output follows the order of the schema's properties.
+        // Embed the bundled schema directly so dictionary encoding cannot reorder them.
+        payload.removeLast()
+        payload.append(contentsOf: ",\"format\":".utf8)
+        payload.append(orderedFormat)
+        payload.append(0x7D)
+      }
+      r.httpBody = payload
     }
     return r
   }
@@ -140,6 +150,7 @@ final class Ollama {
     let needsThinkingBudget = (think as? Bool) != false
     let lang = p.chinese == "traditional" ? "Traditional Chinese" : "Simplified Chinese"
     var messages: [[String: String]] = []
+    var orderedFormat: Data?
     var body: [String: Any] = [
       "model": p.model, "stream": true, "think": think,
       "keep_alive": Int((p.speechIdleMinutes * 60).rounded()),
@@ -167,11 +178,19 @@ final class Ollama {
         throw MarginError("Missing result schema.")
       }
       let schema = try Data(contentsOf: url)
-      body["format"] = try JSONSerialization.jsonObject(with: schema)
+      if mode == "sentence" {
+        orderedFormat = schema
+      } else {
+        body["format"] = try JSONSerialization.jsonObject(with: schema)
+      }
       let instruction =
         mode == "word"
-        ? "Give common meanings, part of speech and three natural bilingual examples using the word."
-        : "Translate only the selection. Explain up to five phrases actually present, grammatical structure, grammar and a reusable sentence pattern with a new bilingual example. Explain fragments as fragments."
+        ? """
+          If the input is likely misspelled, begin the meaning field with a brief spelling note naming the original input and one likely correct spelling. Then give common meanings, part of speech, and three natural bilingual examples using the corrected word. For valid spellings, give the usual explanation without a spelling note. Accept standard British and American variants.
+          """
+        : """
+          Start the JSON with mode and then translation. Write the full Chinese translation of the selection in translation before generating any analysis. Then output phrases, structure, grammar, pattern, patternExample, and patternTranslation in that exact order. Explain up to five phrases actually present, the grammatical structure, the grammar, and a reusable sentence pattern with a new bilingual example. Explain fragments as fragments.
+          """
       messages = [
         [
           "role": "system",
@@ -193,7 +212,8 @@ final class Ollama {
         as [String: Any]
     }
     body["messages"] = messages
-    let (bytes, response) = try await session.bytes(for: request(p.ollamaUrl, "/api/chat", body))
+    let chatRequest = try request(p.ollamaUrl, "/api/chat", body, orderedFormat: orderedFormat)
+    let (bytes, response) = try await session.bytes(for: chatRequest)
     try check(response)
     var output = ""
     var done = false
