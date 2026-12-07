@@ -1,15 +1,6 @@
 import AppKit
 import SwiftUI
 
-private struct DragArea: NSViewRepresentable {
-  class Handle: NSView {
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
-    override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
-  }
-  func makeNSView(context: Context) -> Handle { Handle() }
-  func updateNSView(_ view: Handle, context: Context) {}
-}
 struct LookupInput: NSViewRepresentable {
   @Binding var text: String
   var submit: () -> Void
@@ -111,17 +102,6 @@ struct Popup: View {
   var height: (CGFloat) -> Void
   var body: some View {
     VStack(spacing: 0) {
-      ZStack {
-        DragArea()
-        HStack {
-          Text("Margin").font(.system(size: 22, design: .serif).italic()).frame(
-            maxWidth: .infinity, alignment: .leading
-          ).allowsHitTesting(false)
-          Button(action: { m.settings?() }) { Image(systemName: "gearshape") }.accessibilityLabel(
-            "Settings")
-          Button(action: { m.close?() }) { Image(systemName: "xmark") }.accessibilityLabel("Close")
-        }.buttonStyle(.plain).padding(.horizontal, 12)
-      }.frame(height: 38).background(Color(red: 0.87, green: 0.92, blue: 0.88))
       if m.selected.isEmpty {
         HStack {
           LookupInput(text: $m.input, submit: m.explain).frame(height: 48)
@@ -205,7 +185,17 @@ struct Popup: View {
       Spacer(minLength: 0)
     }.background(Color(red: 1, green: 0.995, blue: 0.974)).foregroundColor(
       Color(red: 0.14, green: 0.22, blue: 0.2)
-    ).environment(\.colorScheme, .light).clipShape(RoundedRectangle(cornerRadius: 13))
+    ).environment(\.colorScheme, .light)
+  }
+}
+
+extension View {
+  @ViewBuilder fileprivate func settingsActionStyle() -> some View {
+    if #available(macOS 26.0, *) {
+      buttonStyle(.glass)
+    } else {
+      self
+    }
   }
 }
 
@@ -226,7 +216,7 @@ struct SettingsView: View {
               addressError = ""
               Task { await m.refreshModels() }
             } catch { addressError = error.localizedDescription }
-          }
+          }.settingsActionStyle()
           Text(addressError.isEmpty ? m.connection : addressError)
         }
         Picker(m.t("Model", "模型"), selection: $m.prefs.model) {
@@ -240,6 +230,7 @@ struct SettingsView: View {
       Section(m.t("Reading", "阅读")) {
         Toggle(m.t("Explain as you read", "阅读时讲解"), isOn: $m.prefs.enabled)
         Button(m.t("Global shortcut", "全局快捷键") + "  " + m.shortcut) { m.record?() }
+          .settingsActionStyle()
         Picker(m.t("Interface language", "界面语言"), selection: $m.prefs.uiLanguage) {
           Text("简体中文").tag("zh-CN")
           Text("English").tag("en")
@@ -263,6 +254,7 @@ struct SettingsView: View {
         }
         HStack {
           Button(m.t("Preview / Stop", "试听 / 停止")) { speech.speak("A little clarity.") }
+            .settingsActionStyle()
           Text(
             speech.active != nil
               ? m.t("Active", "工作中") : speech.loaded ? m.t("Loaded", "已加载") : m.t("Released", "已释放")

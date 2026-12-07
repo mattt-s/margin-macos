@@ -39,6 +39,32 @@ func footprint(_ pid: Int32) -> UInt64 {
   delegate.showInput()
   let top = delegate.panel.frame.maxY
   try await waitFor({ delegate.panel.firstResponder is LookupInput.Editor }, seconds: 5)
+  let panel = delegate.panel
+  let contentTop = panel.convertPoint(toScreen: NSPoint(x: 0, y: panel.contentLayoutRect.maxY)).y
+  let titleY = (contentTop + panel.frame.maxY) / 2
+  guard panel.isMovable, panel.frame.maxY - contentTop >= 20 else {
+    throw MarginError("Popup has no native draggable title bar")
+  }
+  if #available(macOS 26.0, *) {
+    guard let glass = panel.contentView?.subviews.compactMap({ $0 as? NSGlassEffectView }).first,
+          glass.style == .clear,
+          let brand = glass.contentView?.subviews.compactMap({ $0 as? NSTextField }).first,
+          brand.stringValue == "Margin", brand.font?.pointSize == 27 else {
+      throw MarginError("Missing clear glass header or Margin wordmark")
+    }
+    let bounds = brand.convert(brand.bounds, to: glass)
+    guard glass.bounds.contains(bounds), bounds.width > 65, bounds.height >= 27,
+          abs(glass.frame.width - panel.frame.width) < 1 else {
+      throw MarginError("Wordmark clipped or header glass does not span the panel: " + NSStringFromRect(bounds))
+    }
+  }
+  for x in [panel.frame.minX + 28, panel.frame.midX] {
+    let point = NSPoint(x: x, y: titleY)
+    print("Title hit", point, panel.frame, panel.windowNumber, NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0), panel.isVisible)
+    try await waitFor({
+      NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0) == panel.windowNumber
+    }, seconds: 3)
+  }
   guard let editor = delegate.panel.firstResponder as? LookupInput.Editor else {
     throw MarginError("Lookup has no input focus")
   }
@@ -65,7 +91,7 @@ func footprint(_ pid: Int32) -> UInt64 {
   model.explain()
   try await waitFor({ !model.busy })
   guard model.result?.mode == "sentence", abs(delegate.panel.frame.maxY - top) < 2 else {
-    throw MarginError("Sentence lookup or popup anchor failed: " + model.failure)
+    throw MarginError("Sentence lookup or popup anchor failed: mode=\(model.result?.mode ?? "none") top=\(top) current=\(delegate.panel.frame.maxY) " + model.failure)
   }
   let idle = footprint(getpid())
   print("Popup and Settings verified. Idle footprint:", idle)

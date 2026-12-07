@@ -15,8 +15,8 @@ final class InputPanel: NSPanel {
     let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
     if let global = NSEvent.addGlobalMonitorForEvents(
       matching: clicks,
-      handler: { [weak self] _ in
-        self?.orderOut(nil)
+      handler: { [weak self] event in
+        self?.dismissIfOutside(event)
       })
     {
       monitors.append(global)
@@ -24,14 +24,20 @@ final class InputPanel: NSPanel {
     if let local = NSEvent.addLocalMonitorForEvents(
       matching: clicks,
       handler: { [weak self] event in
-        if let self, event.window !== self && !self.frame.contains(NSEvent.mouseLocation) {
-          self.orderOut(nil)
-        }
+        self?.dismissIfOutside(event)
         return event
       })
     {
       monitors.append(local)
     }
+  }
+
+  private func dismissIfOutside(_ event: NSEvent) {
+    guard isVisible, event.window !== self else { return }
+    let point =
+      event.window?.convertPoint(toScreen: event.locationInWindow)
+      ?? event.locationInWindow
+    if !frame.contains(point) { orderOut(nil) }
   }
 
   override func sendEvent(_ event: NSEvent) {
@@ -69,11 +75,11 @@ final class InputPanel: NSPanel {
   override func cancelOperation(_ sender: Any?) { orderOut(nil) }
 }
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSToolbarDelegate {
   let model: Reader
   init(model: Reader) { self.model = model }
   let panel = InputPanel(
-    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+    contentRect: .zero, styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel], backing: .buffered,
     defer: false)
   let settings = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 440, height: 150), styleMask: [.titled, .closable],
@@ -139,6 +145,13 @@ final class InputPanel: NSPanel {
     panel.title = "Margin"
     panel.titleVisibility = .hidden
     panel.titlebarAppearsTransparent = true
+    panel.titlebarSeparatorStyle = .none
+    panel.isMovable = true
+    let toolbar = NSToolbar(identifier: "MarginPopup")
+    toolbar.delegate = self
+    toolbar.displayMode = .iconOnly
+    panel.toolbarStyle = .unified
+    panel.toolbar = toolbar
     panel.isFloatingPanel = true
     panel.level = .floating
     panel.hidesOnDeactivate = false
@@ -185,6 +198,32 @@ final class InputPanel: NSPanel {
     }
     if saved == nil || hotKey == nil { showSettings() }
   }
+
+  private let popupSettings = NSToolbarItem.Identifier("MarginPopupSettings")
+  private let popupClose = NSToolbarItem.Identifier("MarginPopupClose")
+
+  func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    [.flexibleSpace, popupSettings, popupClose]
+  }
+
+  func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
+    toolbarDefaultItemIdentifiers(toolbar)
+  }
+
+  func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier,
+               willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+    guard id == popupSettings || id == popupClose else { return nil }
+    let settings = id == popupSettings
+    let item = NSToolbarItem(itemIdentifier: id)
+    item.label = settings ? model.t("Settings", "设置") : model.t("Close", "关闭")
+    item.image = NSImage(systemSymbolName: settings ? "gearshape" : "xmark",
+                         accessibilityDescription: item.label)
+    item.target = self
+    item.action = settings ? #selector(showSettings) : #selector(closePopup)
+    return item
+  }
+
+  @objc private func closePopup() { panel.orderOut(nil) }
 
   func layout(_ views: [NSView], in window: NSWindow) {
     let stack = NSStackView(views: views)
@@ -283,6 +322,67 @@ final class InputPanel: NSPanel {
     }
   }
 
+  private func installPopupContent() {
+    let root = NSView()
+    panel.contentView = root
+    guard let layout = panel.contentLayoutGuide as? NSLayoutGuide else { return }
+
+    let brand = NSTextField(labelWithString: "Margin")
+    let font = NSFont.systemFont(ofSize: 27, weight: .semibold)
+    let descriptor = (font.fontDescriptor.withDesign(.serif) ?? font.fontDescriptor)
+      .withSymbolicTraits(.italic)
+    brand.font = NSFont(descriptor: descriptor, size: 27) ?? font
+    brand.textColor = .labelColor
+    brand.isSelectable = false
+    let titleContent = NSView()
+    titleContent.addSubview(brand)
+    brand.translatesAutoresizingMaskIntoConstraints = false
+
+    let header: NSView
+    let overlap: CGFloat
+    if #available(macOS 26.0, *) {
+      let glass = NSGlassEffectView()
+      glass.style = .clear
+      glass.tintColor = NSColor(srgbRed: 0.65, green: 0.83, blue: 0.95, alpha: 0.28)
+      glass.cornerRadius = 14
+      glass.contentView = titleContent
+      header = glass
+      overlap = glass.cornerRadius
+    } else {
+      let material = NSVisualEffectView()
+      material.material = .titlebar
+      material.blendingMode = .behindWindow
+      material.autoresizesSubviews = true
+      titleContent.frame = material.bounds
+      titleContent.autoresizingMask = [.width, .height]
+      material.addSubview(titleContent)
+      header = material
+      overlap = 0
+    }
+
+    let body = NSHostingView(rootView: Popup(
+      m: model, speech: model.speech, height: { [weak self] in self?.sizePanel($0) }))
+    // sizePanel owns window growth and preserves the top edge while results stream.
+    body.sizingOptions = []
+    root.addSubview(header)
+    root.addSubview(body)
+    header.translatesAutoresizingMaskIntoConstraints = false
+    body.translatesAutoresizingMaskIntoConstraints = false
+    NSLayoutConstraint.activate([
+      header.topAnchor.constraint(equalTo: root.topAnchor),
+      // Cover the lower glass rim with the opaque body for a continuous window edge.
+      header.bottomAnchor.constraint(equalTo: layout.topAnchor, constant: overlap),
+      header.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      header.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+      brand.leadingAnchor.constraint(equalTo: titleContent.leadingAnchor, constant: 14),
+      brand.centerYAnchor.constraint(equalTo: titleContent.centerYAnchor, constant: -overlap / 2),
+      body.topAnchor.constraint(equalTo: layout.topAnchor),
+      body.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+      body.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+      body.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+    ])
+  }
+
   @objc func showInput() {
     guard model.prefs.enabled else {
       NSSound.beep()
@@ -291,9 +391,7 @@ final class InputPanel: NSPanel {
     settings.orderOut(nil)
     preferences.orderOut(nil)
     model.reset()
-    panel.contentView = NSHostingView(
-      rootView: Popup(
-        m: model, speech: model.speech, height: { [weak self] height in self?.sizePanel(height) }))
+    installPopupContent()
     let point = NSEvent.mouseLocation
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
     else { return }

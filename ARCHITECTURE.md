@@ -4,7 +4,7 @@
 
 启动入口在 [main.swift](Sources/main.swift)。[AppDelegate](Sources/AppDelegate.swift) 使用 AppKit 菜单栏、Carbon 全局快捷键和可成为 key window 的非激活 NSPanel。浮窗加入其他应用的全屏空间。AppKit 处理原生窗口拖动、窗外点击和 Esc，保留输入法组词时的键盘行为。
 
-[Views.swift](Sources/Views.swift) 使用 SwiftUI 展示浮窗和设置；主输入框使用 NSTextView，开启 macOS 连续拼写检查并关闭自动纠正。单个英文词停顿输入后，会补查光标所在词。窗口初始位置由鼠标所在屏幕决定。结果内容报告高度，原生窗口保持上边界，受屏幕底部和最大高度限制，长内容在内部滚动。
+[Views.swift](Sources/Views.swift) 使用 SwiftUI 展示浮窗和设置；主输入框使用 NSTextView，开启 macOS 连续拼写检查并关闭自动纠正。单个英文词停顿输入后，会补查光标所在词。窗口初始位置由鼠标所在屏幕决定。浮窗使用有标题栏的 NSPanel 和原生 NSToolbar，系统直接处理标题栏命中和拖动，标题栏透明，底层 AppKit 视图承载 27 点衬线斜体字标。macOS 26 及以上使用 带淡蓝色 tint 的 clear 样式 NSGlassEffectView，较早系统使用 NSVisualEffectView。SwiftUI 正文从 contentLayoutGuide 顶部开始，覆盖玻璃下沿的两个圆角，使标题栏与正文平直接合。macOS 26 及以上的设置窗口使用玻璃操作按钮。结果内容报告高度，原生窗口保持上边界，受屏幕底部和最大高度限制，长内容在内部滚动。
 
 ## 讲解与设置
 
