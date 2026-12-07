@@ -27,9 +27,43 @@ struct LookupInput: NSViewRepresentable {
   }
   class Coordinator: NSObject, NSTextViewDelegate {
     var parent: LookupInput
+    private var pendingSpellingCheck: DispatchWorkItem?
     init(_ parent: LookupInput) { self.parent = parent }
     func textDidChange(_ notification: Notification) {
-      if let v = notification.object as? NSTextView { parent.text = v.string }
+      guard let editor = notification.object as? NSTextView else { return }
+      let text = editor.string
+      parent.text = text
+      pendingSpellingCheck?.cancel()
+      let inputRange = NSRange(text.startIndex..., in: text)
+      editor.layoutManager?.removeTemporaryAttribute(.underlineStyle, forCharacterRange: inputRange)
+      editor.layoutManager?.removeTemporaryAttribute(.underlineColor, forCharacterRange: inputRange)
+
+      // AppKit's continuous checker can skip the word currently being edited.
+      guard isWord(text), text.range(of: "[A-Za-z]", options: .regularExpression) != nil else {
+        return
+      }
+      let check = DispatchWorkItem { [weak editor] in
+        guard let editor, editor.window != nil, editor.string == text, !editor.hasMarkedText()
+        else { return }
+        let checker = NSSpellChecker.shared
+        let ranges = ["en", "en_GB"].map { language in
+          checker.checkSpelling(
+            of: text, startingAt: 0, language: language, wrap: false,
+            inSpellDocumentWithTag: editor.spellCheckerDocumentTag, wordCount: nil)
+        }
+        if ranges.allSatisfy({ $0.location != NSNotFound }), let misspelling = ranges.first {
+          // The system may suppress its spelling mark under the caret. A temporary
+          // underline keeps the warning visible without changing the submitted text.
+          editor.layoutManager?.addTemporaryAttributes(
+            [
+              .underlineStyle: NSUnderlineStyle.single.union(.patternDot).rawValue,
+              .underlineColor: NSColor.systemRed,
+            ],
+            forCharacterRange: misspelling)
+        }
+      }
+      pendingSpellingCheck = check
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: check)
     }
   }
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -37,6 +71,8 @@ struct LookupInput: NSViewRepresentable {
     let view = NSScrollView()
     let editor = Editor()
     editor.isRichText = false
+    editor.isContinuousSpellCheckingEnabled = true
+    editor.isAutomaticSpellingCorrectionEnabled = false
     editor.allowsUndo = true
     editor.isVerticallyResizable = true
     editor.autoresizingMask = [.width]

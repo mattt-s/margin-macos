@@ -48,6 +48,7 @@ final class InputPanel: NSPanel {
     if event.type == .keyDown, modifiers == .command {
       let action: Selector
       switch event.charactersIgnoringModifiers?.lowercased() {
+      case "a": action = #selector(NSResponder.selectAll(_:))
       case "c": action = #selector(NSText.copy(_:))
       case "v": action = #selector(NSText.paste(_:))
       default: return super.performKeyEquivalent(with: event)
