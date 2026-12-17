@@ -748,6 +748,56 @@ private final class FullScreenTransition: @unchecked Sendable {
   }
 }
 
+/// Prints main-thread time per scrolled frame of a 54-entry list. A measurement, not a pass/fail check.
+@MainActor func checkVocabularyPerformance(_ model: Reader, _ dir: URL) async throws {
+  let folder = dir.appendingPathComponent("perf")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  model.useFolder(folder)
+  let book = StudyBook(reader: model)
+  book.today()
+  book.edit { day in
+    day.entries = (1...54).map { i in
+      StudyEntry(term: i % 7 == 0 ? "take something into account \(i)" : "entry \(i)",
+                 examples: i % 4 == 0 ? ["Researchers argue that sustained investment in public transport reduces congestion \(i)."] : [])
+    }
+  }
+  let window = StudyWindow(contentRect: NSRect(x: 0, y: 0, width: 1512, height: 900),
+                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+  defer { window.orderOut(nil) }
+  func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+  let opened = Date()
+  let host = NSHostingView(rootView: StudyView(book: book, reader: model, speech: model.speech, showStorage: {}))
+  window.contentView = host
+  window.makeKeyAndOrderFront(nil)
+  window.displayIfNeeded()
+  print(String(format: "First display %.1f ms", Date().timeIntervalSince(opened) * 1000))
+  try await Task.sleep(nanoseconds: 800_000_000)
+  guard let scroll = descendants(host).compactMap({ $0 as? NSScrollView })
+          .first(where: { $0.bounds.width > 450 && ($0.documentView?.bounds.height ?? 0) > 1500 }),
+        let doc = scroll.documentView else { throw MarginError("Missing vocabulary list") }
+  var times: [Double] = []
+  var y: CGFloat = 0
+  var step: CGFloat = 9
+  for _ in 0..<600 {
+    y += step
+    if y > doc.bounds.height - scroll.contentView.bounds.height || y < 0 { step = -step; y += 2 * step }
+    let start = DispatchTime.now().uptimeNanoseconds
+    scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+    scroll.reflectScrolledClipView(scroll.contentView)
+    window.layoutIfNeeded()
+    window.displayIfNeeded()
+    CATransaction.flush()
+    times.append(Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000)
+    try await Task.sleep(nanoseconds: 1_000_000)
+  }
+  for (name, part) in [("first pass", Array(times.prefix(times.count / 2))), ("warm", Array(times.suffix(times.count / 2)))] {
+    let sorted = part.sorted()
+    print(String(format: "Scroll %@ frames %d mean %.2f ms p50 %.2f p95 %.2f max %.2f over 8.3 ms: %d", name, part.count,
+                 part.reduce(0, +) / Double(part.count), sorted[part.count / 2], sorted[part.count * 95 / 100],
+                 sorted.last!, part.filter { $0 > 8.3 }.count))
+  }
+}
+
 @MainActor func checkVocabularyClicks(_ model: Reader, _ dir: URL) async throws {
   let folder = dir.appendingPathComponent("clicks")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1419,6 +1469,9 @@ private final class FullScreenTransition: @unchecked Sendable {
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "vocabulary-scroll" {
     return try await checkVocabularyScroll(model, dir)
+  }
+  if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "vocabulary-perf" {
+    return try await checkVocabularyPerformance(model, dir)
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "fullscreen" {
     return try await checkFullScreen(model)
