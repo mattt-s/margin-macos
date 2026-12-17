@@ -732,19 +732,16 @@ func footprint(_ pid: Int32) -> UInt64 {
       green.performClick(nil)
       try await waitFor({ completed.done && window.styleMask.contains(.fullScreen) == entering }, seconds: 8)
       print(window.title, name.rawValue, window.frame)
-      // Full screen reveals the menu bar and title bar at the top edge only for a regular app with a menu.
-      if entering {
-        guard NSApp.activationPolicy() == .regular, let menu = NSApp.mainMenu,
-              menu.items.first?.submenu?.items.contains(where: { $0.keyEquivalent == "," }) == true
-        else { throw MarginError("Full screen has no menu bar") }
-      } else {
-        try await waitFor({ NSApp.activationPolicy() == .accessory && NSApp.mainMenu?.items.isEmpty != false },
-                          seconds: 2)
-      }
+      // The menu bar, and in full screen its reveal with the title bar, needs a regular app with a menu.
+      guard NSApp.activationPolicy() == .regular, let menu = NSApp.mainMenu,
+            menu.items.first?.submenu?.items.contains(where: { $0.keyEquivalent == "," }) == true
+      else { throw MarginError("Open window has no menu bar") }
     }
     guard window.frame.size == original.size else { throw MarginError("Original size not restored") }
     window.close()
   }
+  try await waitFor({ NSApp.activationPolicy() == .accessory && NSApp.mainMenu?.items.isEmpty != false }, seconds: 2)
+  print("Menu bar shown while windows are open and removed after they close")
 }
 
 private final class FullScreenTransition: @unchecked Sendable {

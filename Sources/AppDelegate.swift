@@ -121,6 +121,7 @@ final class InputPanel: NSPanel {
   private var studyWindow: NSWindow?
   @objc func showStudy() {
     panel.orderOut(nil)
+    defer { updatePresence(opening: true) }
     NSApp.activate(ignoringOtherApps: true)
     if studyWindow == nil {
       let window = StudyWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 820),
@@ -182,6 +183,7 @@ final class InputPanel: NSPanel {
       self.preferences.title = chinese ? "Margin · 设置" : "Margin · Settings"
       self.settings.title = chinese ? "Margin · 快捷键设置" : "Margin · Global shortcut"
       self.record.title = chinese ? "录入快捷键" : "Record shortcut"
+      if NSApp.activationPolicy() == .regular { NSApp.mainMenu = self.makeMainMenu() }
     }
 
     preferences.collectionBehavior = [.fullScreenPrimary]
@@ -227,6 +229,7 @@ final class InputPanel: NSPanel {
     model.close = { [weak self] in self?.panel.orderOut(nil) }
     model.settings = { [weak self] in self?.showSettings() }
     model.record = { [weak self] in
+      self?.updatePresence(opening: true)
       self?.settings.makeKeyAndOrderFront(nil)
       self?.startRecording()
     }
@@ -325,6 +328,7 @@ final class InputPanel: NSPanel {
 
   private func presentSettings(showStorage: Bool) {
     panel.orderOut(nil)
+    defer { updatePresence(opening: true) }
     NSApp.activate(ignoringOtherApps: true)
 
     preferences.contentView = NSHostingView(rootView: SettingsView(m: model, speech: model.speech, showStorage: showStorage))
@@ -335,40 +339,20 @@ final class InputPanel: NSPanel {
     if let recorder { NSEvent.removeMonitor(recorder) }
     recorder = nil
   }
-  /// Our windows that are full screen. Margin lives in the menu bar as an accessory app, which has no
-  /// menu bar of its own, so full screen would never reveal the menu bar and title bar at the top edge.
-  /// While a window is full screen Margin becomes a regular app with a main menu, like other apps.
-  private var fullScreenWindows = Set<ObjectIdentifier>()
-
-  func windowWillEnterFullScreen(_ notification: Notification) {
-    guard let window = notification.object as? NSWindow else { return }
-    fullScreenWindows.insert(ObjectIdentifier(window))
-    updateFullScreenPresence()
-  }
-
-  func windowDidExitFullScreen(_ notification: Notification) {
-    guard let window = notification.object as? NSWindow else { return }
-    fullScreenWindows.remove(ObjectIdentifier(window))
-    updateFullScreenPresence()
-  }
-
-  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
-    fullScreenWindows.remove(ObjectIdentifier(window))
-    updateFullScreenPresence()
-  }
-
-  private func updateFullScreenPresence() {
-    if fullScreenWindows.isEmpty {
+  /// Margin lives in the menu bar as an accessory app, which has no Dock icon and no menu bar of its own.
+  /// While the study, settings or shortcut window is open Margin becomes a regular app with a main menu,
+  /// so the menu bar shows its menus and, in full screen, reveals with the title bar at the top edge.
+  /// The input panel alone keeps Margin an accessory app.
+  func updatePresence(opening: Bool = false) {
+    let windows: [NSWindow?] = [studyWindow, preferences, settings]
+    let open = opening || windows.contains { $0.map { $0.isVisible || $0.isMiniaturized } ?? false }
+    if open {
+      NSApp.mainMenu = makeMainMenu()
+      if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+    } else {
       guard NSApp.activationPolicy() != .accessory else { return }
       NSApp.mainMenu = NSMenu()
       NSApp.setActivationPolicy(.accessory)
-      if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain && $0 !== panel }) {
-        NSApp.activate(ignoringOtherApps: true)
-        window.makeKeyAndOrderFront(nil)
-      }
-    } else {
-      NSApp.mainMenu = makeMainMenu()
-      if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
     }
   }
 
@@ -410,7 +394,7 @@ final class InputPanel: NSPanel {
     ]))
     let window = submenu(t("Window", "窗口"), [
       item(t("Minimize", "最小化"), #selector(NSWindow.performMiniaturize(_:)), "m"),
-      item(t("Exit Full Screen", "退出全屏"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+      item(t("Toggle Full Screen", "切换全屏"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
     ])
     main.addItem(window)
     NSApp.windowsMenu = window.submenu
@@ -418,9 +402,7 @@ final class InputPanel: NSPanel {
   }
 
   func windowWillClose(_ notification: Notification) {
-    if let window = notification.object as? NSWindow, fullScreenWindows.remove(ObjectIdentifier(window)) != nil {
-      DispatchQueue.main.async { [weak self] in self?.updateFullScreenPresence() }
-    }
+    DispatchQueue.main.async { [weak self] in self?.updatePresence() }
     if notification.object as? NSWindow === studyWindow { study.cancel() }
     if notification.object as? NSWindow === preferences {
       model.speech.stop()
