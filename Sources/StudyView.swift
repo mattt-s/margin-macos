@@ -873,12 +873,16 @@ struct StudyView: View {
         }.pickerStyle(.menu).labelsHidden().fixedSize()
       }.font(.system(size: 12, weight: .medium)).foregroundStyle(Color.studyMuted).padding(.horizontal, 12)
       let rows = vocabularyOrder.rows(day)
+      let chinese = reader.prefs.uiLanguage == "zh-CN"
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
-              VocabularyRow(book: book, reader: reader, speech: speech, row: row,
-                            remove: { removing = row }, onAnalyze: { analysisTarget = $0 })
+              VocabularyRowContent(book: book, reader: reader, row: row,
+                                   selected: VocabularyRowContent.isSelected(row, book.selection),
+                                   playing: VocabularyRowContent.playing(row, speech), chinese: chinese,
+                                   remove: { removing = row }, onAnalyze: { analysisTarget = $0 })
+                .equatable()
                 .overlay(alignment: .bottom) { Color.studyLine.opacity(0.62).frame(height: 0.6).padding(.horizontal, 12) }
             }
           }
@@ -985,7 +989,8 @@ struct StudyView: View {
                 }
                 Text(item.usage).font(.system(size: 14)).lineSpacing(4)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
-                  StudyPronunciationButton(book: book, speech: speech, text: item.example)
+                  StudyPronunciationButton(book: book, active: speech.studyIndex != nil && speech.active == item.example,
+                                           text: item.example)
                     .foregroundStyle(Color.studyBlue)
                   VStack(alignment: .leading, spacing: 6) {
                     Text(item.example).font(.system(size: 16, weight: .medium))
@@ -1259,13 +1264,13 @@ struct ReviewEntryView: View {
   }
 }
 
+// Takes the playback state as a value so a list of rows does not observe Speech once per button.
 private struct StudyPronunciationButton: View {
   let book: StudyBook
-  @ObservedObject var speech: Speech
+  let active: Bool
   let text: String
 
   var body: some View {
-    let active = speech.studyIndex != nil && speech.active == text
     let label = active ? book.reader.t("Stop", "停止") : book.reader.t("Play pronunciation", "播放发音")
     return Button { book.pronounce(text) } label: {
       Image(systemName: active ? "stop.fill" : "speaker.wave.2")
@@ -1274,18 +1279,59 @@ private struct StudyPronunciationButton: View {
   }
 }
 
+/// Observes the shared models for a row shown on its own. The vocabulary list builds
+/// `VocabularyRowContent` directly, so streamed feedback does not re-render every row.
 struct VocabularyRow: View {
   @ObservedObject var book: StudyBook
   @ObservedObject var reader: Reader
   @ObservedObject var speech: Speech
   let row: StudyEntry
   let remove: () -> Void
+  typealias Field = VocabularyRowContent.Field
+  var editing: Field? = nil
+  var onAnalyze: (CGRect?) -> Void = { _ in }
+
+  var body: some View {
+    VocabularyRowContent(book: book, reader: reader, row: row,
+                         selected: VocabularyRowContent.isSelected(row, book.selection),
+                         playing: VocabularyRowContent.playing(row, speech),
+                         chinese: reader.prefs.uiLanguage == "zh-CN",
+                         remove: remove, onAnalyze: onAnalyze, editing: editing)
+      .equatable()
+  }
+}
+
+/// Renders from plain values. Equality skips closures and the model references, which are
+/// stable for the lifetime of the list, so a row re-renders only when its own state changes.
+struct VocabularyRowContent: View, Equatable {
+  let book: StudyBook
+  let reader: Reader
+  let row: StudyEntry
+  let selected: Bool
+  /// The term or example of this row whose audio is playing, if any.
+  let playing: String?
+  let chinese: Bool
+  let remove: () -> Void
   enum Field: Hashable { case term, example(Int) }
   var onAnalyze: (CGRect?) -> Void = { _ in }
   @State private var textFrames: [Field: CGRect] = [:]
   @State var editing: Field?
   @State private var hover = false
-  private var selected: Bool { book.selection == row.term || row.examples.contains(book.selection) }
+
+  static func == (a: Self, b: Self) -> Bool {
+    a.row == b.row && a.selected == b.selected && a.playing == b.playing && a.chinese == b.chinese
+      && a.book === b.book && a.reader === b.reader
+  }
+
+  static func isSelected(_ row: StudyEntry, _ selection: String) -> Bool {
+    !selection.isEmpty && (row.term == selection || row.examples.contains(selection))
+  }
+
+  static func playing(_ row: StudyEntry, _ speech: Speech) -> String? {
+    guard speech.studyIndex != nil, let active = speech.active,
+          row.term == active || row.examples.contains(active) else { return nil }
+    return active
+  }
   private var expanded: Bool { hover || selected || reviewing || editing != nil || addedTo != nil }
   @State private var reviewing = false
   @State private var addedTo: String?
@@ -1372,7 +1418,7 @@ struct VocabularyRow: View {
         if editing == .term { input }
         else {
           HStack(alignment: .firstTextBaseline, spacing: 5) {
-            StudyPronunciationButton(book: book, speech: speech, text: row.term)
+            StudyPronunciationButton(book: book, active: playing == row.term, text: row.term)
             entryText(row.term, field: .term)
               .font(.system(size: 17, weight: .semibold))
               .foregroundStyle(selected ? Color.studyBlue : .studyInk)
@@ -1386,7 +1432,7 @@ struct VocabularyRow: View {
           if editing == .example(index) { input }
           else {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-              StudyPronunciationButton(book: book, speech: speech, text: row.examples[index])
+              StudyPronunciationButton(book: book, active: playing == row.examples[index], text: row.examples[index])
               entryText(row.examples[index], field: .example(index))
                 .font(.system(size: 15))
                 .contextMenu {

@@ -489,5 +489,6 @@ final class InputPanel: NSPanel {
     model.downloadTask?.cancel()
     model.client.engine.stop()
     model.speech.releaseHelper()
+    StudySheetWriter.shared.sync {}
   }
 }

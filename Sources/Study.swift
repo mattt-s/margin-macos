@@ -14,7 +14,7 @@ enum StudyStyle: String, Codable, CaseIterable {
   }
 }
 
-struct StudyEntry: Codable, Identifiable {
+struct StudyEntry: Codable, Identifiable, Equatable {
   var id = UUID()
   var term: String
   var examples: [String] = []
@@ -283,7 +283,41 @@ struct StudyDay: Codable {
   }
 }
 
+/// Writes study sheets on one serial queue. Background writes keep large sheets from
+/// stalling scrolling; the queue order keeps a later synchronous save from being overwritten.
+final class StudySheetWriter: @unchecked Sendable {
+  static let shared = StudySheetWriter()
+  private let queue = DispatchQueue(label: "local.margin.study-writer", qos: .utility)
+  private var latest: [URL: StudyDay] = [:]
+
+  /// Encodes and writes off the main thread. Repeated saves of one sheet collapse to the newest.
+  func enqueue(_ value: StudyDay, to url: URL, failed: @escaping @Sendable (Error) -> Void) {
+    queue.async { [self] in
+      let pending = latest[url] == nil
+      latest[url] = value
+      guard pending else { return }
+      queue.async { [self] in
+        guard let newest = latest.removeValue(forKey: url) else { return }
+        do { try JSONEncoder().encode(newest).write(to: url, options: .atomic) }
+        catch { failed(error) }
+      }
+    }
+  }
+
+  /// Runs after every queued write, so reads, moves and synchronous saves see the newest file.
+  func sync<T>(_ work: () throws -> T) rethrows -> T {
+    try queue.sync {
+      for (url, value) in latest {
+        try? JSONEncoder().encode(value).write(to: url, options: .atomic)
+      }
+      latest = [:]
+      return try work()
+    }
+  }
+}
+
 @MainActor final class StudyBook: ObservableObject {
+  let writer = StudySheetWriter.shared
   let reader: Reader
   @Published private(set) var folder: URL?
   @Published private(set) var dates: [String] = []
@@ -378,6 +412,7 @@ struct StudyDay: Codable {
     guard let folder, let index = dates.firstIndex(of: date) else { return }
     let current = day?.date == date
     if current { cancel() }
+    writer.sync {}
     let fm = FileManager.default
     let group = folder.appendingPathComponent("Margin " + date + " " + UUID().uuidString)
     var moved: [(URL, URL)] = []
@@ -407,7 +442,7 @@ struct StudyDay: Codable {
   }
 
   private func readDay(_ date: String, in folder: URL) throws -> StudyDay {
-    let data = try Data(contentsOf: folder.appendingPathComponent(date + ".margin.json"))
+    let data = try writer.sync { try Data(contentsOf: folder.appendingPathComponent(date + ".margin.json")) }
     var value = try JSONDecoder().decode(StudyDay.self, from: data)
     guard value.date == date, Set(value.entries.map(\.id)).count == value.entries.count else {
       throw MarginError(reader.t("Invalid study sheet.", "学习表格式错误。"))
@@ -428,18 +463,29 @@ struct StudyDay: Codable {
     } catch { self.error = error.localizedDescription }
   }
 
-  @discardableResult func edit(export: Bool = true, _ update: (inout StudyDay) -> Void) -> Bool {
+  /// `background` writes the JSON off the main thread. Use it only for data that may be
+  /// lost on a crash without harm and whose HTML export does not change.
+  @discardableResult func edit(export: Bool = true, background: Bool = false,
+                               _ update: (inout StudyDay) -> Void) -> Bool {
     guard var value = day else { return false }
     update(&value)
-    return save(value, export: export)
+    return save(value, export: export && !background, background: background)
   }
 
-  @discardableResult private func save(_ value: StudyDay, creating: Bool = false, export: Bool = true, select: Bool = true) -> Bool {
+  @discardableResult private func save(_ value: StudyDay, creating: Bool = false, export: Bool = true,
+                                       select: Bool = true, background: Bool = false) -> Bool {
     guard let folder else { return false }
     do {
       let url = folder.appendingPathComponent(value.date + ".margin.json")
-      let data = try JSONEncoder().encode(value)
-      try data.write(to: url, options: creating ? .withoutOverwriting : .atomic)
+      if background {
+        // Cached explanations only. The sheet in memory is already current.
+        writer.enqueue(value, to: url) { [weak self] error in
+          Task { @MainActor in self?.error = error.localizedDescription }
+        }
+      } else {
+        let data = try JSONEncoder().encode(value)
+        try writer.sync { try data.write(to: url, options: creating ? .withoutOverwriting : .atomic) }
+      }
       if select { day = value }
       error = ""
       if !dates.contains(value.date) { dates.append(value.date); dates.sort(by: >) }
@@ -710,7 +756,7 @@ struct StudyDay: Codable {
           let formatted = Self.compactFeedback(explanation)
           feedback = formatted
           if let feedbackKey {
-            edit(export: false) {
+            edit(export: false, background: true) {
               if $0.explanations == nil { $0.explanations = [:] }
               $0.explanations?[feedbackKey] = formatted
             }
