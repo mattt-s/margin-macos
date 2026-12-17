@@ -3,6 +3,7 @@ import SwiftUI
 @MainActor final class Reader: ObservableObject {
   @Published var prefs: Preferences {
     didSet {
+      if oldValue.builtIn != prefs.builtIn { client.engine.configure(prefs.builtIn == true) }
       if let data = try? JSONEncoder().encode(prefs) {
         UserDefaults.standard.set(data, forKey: "nativePreferences")
       }
@@ -16,6 +17,9 @@ import SwiftUI
       }
       if oldValue.voice != prefs.voice || oldValue.speed != prefs.speed { speech.stop() }
       if oldValue.speechIdleMinutes != prefs.speechIdleMinutes { speech.checkIdle() }
+      if oldValue.ollamaIdleMinutes != prefs.ollamaIdleMinutes {
+        client.engine.idleMinutes = prefs.modelIdleMinutes
+      }
       if !prefs.enabled && oldValue.enabled { close?() }
     }
   }
@@ -32,17 +36,56 @@ import SwiftUI
   @Published var models: [ModelChoice] = []
   @Published var connection = ""
   @Published var shortcut = ""
-  @Published var rows: [String: [CacheRow]] = [:]
-  let cache: CacheStore, client = Ollama()
+  @Published var cacheSummaries: [String: CacheSummary] = [:]
+  @Published private(set) var dataFolder: URL?
+  @Published var folderError = ""
+  private let folderKey = "dataFolder"
+  @Published var transfer: ModelTransfer?
+  @Published var deletingModel: String?
+  @Published var modelError = ""
+  @Published var storageOperation = ""
+  @Published var modelBytes: Int64?
+  var managingModels: Bool { transfer != nil || deletingModel != nil || !storageOperation.isEmpty }
+  var downloadTask: Task<Void, Never>?
+  let cache: CacheStore, client: Ollama
   lazy var speech = Speech(cache: cache, preferences: { [unowned self] in self.prefs })
   var resize: (() -> Void)?, close: (() -> Void)?, settings: (() -> Void)?, record: (() -> Void)?
   private var work: Task<Void, Never>?, generation = UUID()
   init(cache: CacheStore) {
     self.cache = cache
-    prefs =
+    client = Ollama(directory: cache.directory)
+    var initial =
       UserDefaults.standard.data(forKey: "nativePreferences").flatMap {
         try? JSONDecoder().decode(Preferences.self, from: $0)
       } ?? Preferences()
+    // Copy the legacy shared timeout once, before either field can be edited.
+    if initial.ollamaIdleMinutes == nil { initial.ollamaIdleMinutes = initial.speechIdleMinutes }
+    prefs = initial
+    client.engine.idleMinutes = initial.modelIdleMinutes
+    client.engine.configure(prefs.builtIn == true)
+    let defaults = UserDefaults.standard
+    if let folder = defaults.url(forKey: folderKey) ?? defaults.url(forKey: "studyFolder") {
+      useFolder(folder)
+    }
+  }
+
+  func useFolder(_ folder: URL) {
+    do {
+      let url = folder.standardizedFileURL
+      let files = FileManager.default
+      guard (try url.resourceValues(forKeys: [.isDirectoryKey])).isDirectory == true,
+            files.isWritableFile(atPath: url.path) else {
+        throw MarginError(t("Choose a writable folder.", "请选择可写入的文件夹。"))
+      }
+      _ = try files.contentsOfDirectory(atPath: url.path)
+      folderError = ""
+      guard url != dataFolder else { return }
+      let defaults = UserDefaults.standard
+      try cache.switchFolder(to: url, importLegacy: defaults.url(forKey: folderKey) == nil)
+      defaults.set(url, forKey: folderKey)
+      dataFolder = url
+      refreshCache()
+    } catch { folderError = error.localizedDescription }
   }
   func t(_ en: String, _ zh: String) -> String { prefs.uiLanguage == "zh-CN" ? zh : en }
   func reset() {
@@ -74,7 +117,7 @@ import SwiftUI
     let source = word ? normalizedWord(text) : text
     let p = prefs
     let mode = word ? "word" : "sentence"
-    let key = CacheStore.key(["word-v1", source, p.model, p.chinese, p.ollamaUrl])
+    let key = CacheStore.key(["word-v1", source, p.model, p.chinese, p.modelSource])
     let epoch = cache.epoch["text"]!
     sourceModel = p.model
     resize?()
@@ -158,15 +201,18 @@ import SwiftUI
     }
   }
   func refreshModels() async {
-    let address = prefs.ollamaUrl
+    let p = prefs
     do {
+      let address = try await client.endpoint(p)
       let list = try await client.models(address)
-      guard address == prefs.ollamaUrl else { return }
-      models = list
+      guard !Task.isCancelled, p.modelSource == prefs.modelSource else { return }
+      applyModels(list)
+      if p.builtIn == true { await updateModelSize() }
       connection = t("Connected", "已连接")
     } catch {
-      if address == prefs.ollamaUrl {
+      if !Task.isCancelled, p.modelSource == prefs.modelSource {
         models = []
+        modelBytes = nil
         connection = error.localizedDescription
       }
     }
@@ -174,7 +220,7 @@ import SwiftUI
   func refreshCache() {
     for kind in ["text", "audio"] {
       try? cache.prune(kind, prefs)
-      rows[kind] = cache.rows(kind)
+      cacheSummaries[kind] = cache.summary(kind)
     }
   }
 }

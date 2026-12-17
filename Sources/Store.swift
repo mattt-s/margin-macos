@@ -5,8 +5,18 @@ import SQLite3
 struct Preferences: Codable, Equatable {
   var enabled = true, uiLanguage = "zh-CN", chinese = "simplified", model = "",
     ollamaUrl = "http://127.0.0.1:11434"
+  var modelSource: String { builtIn == true ? "margin:built-in" : ollamaUrl }
+  var builtIn: Bool?
+  var externalModel: String?
+  var internalModel: String?
   var voice = "af_heart", speed = 1.0, speechIdleMinutes = 5.0
+  var ollamaIdleMinutes: Double?
+  var modelIdleMinutes: Double {
+    get { ollamaIdleMinutes ?? speechIdleMinutes }
+    set { ollamaIdleMinutes = newValue }
+  }
   var textEnabled = true, audioEnabled = true, textDays = 7, audioDays = 30, audioMB = 128
+  static let speeds = [0.75, 1.0, 1.25]
   static let voices = ["af_heart", "af_bella", "am_michael", "bf_emma", "bf_isabella", "bm_george"]
   func days(_ kind: String) -> Int { kind == "audio" ? audioDays : textDays }
   func capacity(_ kind: String) -> Int { (kind == "audio" ? audioMB : 8) * 1_048_576 }
@@ -16,12 +26,12 @@ struct MarginError: LocalizedError {
   let errorDescription: String?
   init(_ message: String) { errorDescription = message }
 }
-struct CacheRow: Identifiable {
-  let id: String, label: String
-  let size: Int
+struct CacheSummary {
+  let count: Int
+  let bytes: Int64
 }
 final class CacheStore {
-  let db: OpaquePointer
+  private var db: OpaquePointer
   var epoch = ["audio": 0, "text": 0]
   private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
   static func key(_ components: [Any]) -> String {
@@ -29,7 +39,9 @@ final class CacheStore {
       withJSONObject: components, options: .withoutEscapingSlashes)
     return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
   }
+  let directory: URL
   init(directory: URL) throws {
+    self.directory = directory
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     var connection: OpaquePointer?
     guard
@@ -45,6 +57,24 @@ final class CacheStore {
     )
   }
   deinit { sqlite3_close(db) }
+
+  func switchFolder(to folder: URL, importLegacy: Bool) throws {
+    let target = try CacheStore(directory: folder.appendingPathComponent("PopupCache"))
+    guard target.summary("text") != nil, target.summary("audio") != nil else {
+      throw MarginError("Cannot read the popup cache.")
+    }
+    if importLegacy, let source = sqlite3_db_filename(db, "main") {
+      try target.execute("ATTACH DATABASE ? AS legacy", [String(cString: source)])
+      defer { try? target.execute("DETACH DATABASE legacy") }
+      try target.execute("""
+        INSERT OR IGNORE INTO main.entries(id,kind,label,created,used,payload)
+        SELECT id,kind,label,created,used,payload FROM legacy.entries
+        """)
+    }
+    // Reader and Speech share this object. Invalidate writes captured before the switch.
+    swap(&db, &target.db)
+    for kind in ["text", "audio"] { epoch[kind, default: 0] += 1 }
+  }
   private func statement(_ sql: String, _ args: [Any]) throws -> OpaquePointer {
     var s: OpaquePointer?
     guard sqlite3_prepare_v2(db, sql, -1, &s, nil) == SQLITE_OK, let s else {
@@ -112,20 +142,13 @@ final class CacheStore {
       [kind + ":" + key, kind, label, now, now, data])
     try prune(kind, p)
   }
-  func rows(_ kind: String) -> [CacheRow] {
-    guard
-      let s = try? statement(
-        "SELECT id,label,length(payload) FROM entries WHERE kind=? ORDER BY created DESC", [kind])
-    else { return [] }
+  func summary(_ kind: String) -> CacheSummary? {
+    guard let s = try? statement(
+      "SELECT COUNT(*), COALESCE(SUM(length(payload)), 0) FROM entries WHERE kind=?", [kind])
+    else { return nil }
     defer { sqlite3_finalize(s) }
-    var rows: [CacheRow] = []
-    while sqlite3_step(s) == SQLITE_ROW {
-      rows.append(
-        CacheRow(
-          id: String(cString: sqlite3_column_text(s, 0)),
-          label: String(cString: sqlite3_column_text(s, 1)), size: Int(sqlite3_column_int64(s, 2))))
-    }
-    return rows
+    guard sqlite3_step(s) == SQLITE_ROW else { return nil }
+    return CacheSummary(count: Int(sqlite3_column_int64(s, 0)), bytes: sqlite3_column_int64(s, 1))
   }
   func remove(_ kind: String, id: String? = nil) throws {
     if let id {

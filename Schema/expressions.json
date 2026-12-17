@@ -1,0 +1,38 @@
+{
+  "type": "object",
+  "properties": {
+    "expressions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "sentenceNumber": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "usage": {
+            "type": "string"
+          },
+          "translation": { "type": "string" },
+          "example": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sentenceNumber",
+          "pattern",
+          "usage",
+          "example",
+          "translation"
+        ]
+      }
+    }
+  },
+  "required": [
+    "expressions"
+  ]
+}

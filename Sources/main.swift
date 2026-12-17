@@ -16,6 +16,7 @@ MainActor.assumeIsolated {
     let model = Reader(cache: cache)
     let delegate = AppDelegate(model: model)
     application.delegate = delegate
+    Task { await model.detectEngine() }
     withExtendedLifetime(delegate) { application.run() }
   } catch { NSAlert(error: error).runModal() }
 

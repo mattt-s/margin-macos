@@ -3,6 +3,11 @@ import Foundation
 // Ollama streams an unfinished JSON object. Only display schema fields whose text
 // is available; the normal decoder validates the complete result before caching.
 enum PartialResult {
+  static func feedback(_ text: String) -> String? {
+    var parser = PrefixParser(bytes: Array(text.utf8))
+    return (parser.value(depth: 0) as? [String: Any])?["explanation"] as? String
+  }
+
   static func read(_ text: String, mode: String) -> Explanation? {
     guard let start = text.firstIndex(of: "{") else { return nil }
     var parser = PrefixParser(bytes: Array(text[start...].utf8))

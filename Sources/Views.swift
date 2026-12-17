@@ -1,11 +1,48 @@
 import AppKit
 import SwiftUI
 
+// Keep the raw answer for subsequent prompts. Preserve line breaks during streaming.
+func followUpMarkdown(_ answer: String) -> AttributedString {
+  var result = AttributedString()
+  var code = false
+  var first = true
+  for raw in answer.components(separatedBy: "\n") {
+    if raw.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+      code.toggle()
+      continue
+    }
+    if !first { result.append(AttributedString("\n")) }
+    first = false
+    if code {
+      var literal = AttributedString(raw)
+      literal.inlinePresentationIntent = .code
+      result.append(literal)
+      continue
+    }
+    let line = raw.replacingOccurrences(of: #"^([ \t]*)[*+-]\s+"#, with: "$1• ", options: .regularExpression)
+    let body = line.replacingOccurrences(of: #"^#{1,6}\s+"#, with: "", options: .regularExpression)
+    var text = (try? AttributedString(markdown: body, options: .init(
+      interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(body)
+    if body != line { text.inlinePresentationIntent = .stronglyEmphasized }
+    result.append(text)
+  }
+  return result
+}
+
 struct LookupInput: NSViewRepresentable {
   @Binding var text: String
+  var manualSpelling = false
   var submit: () -> Void
   final class Editor: NSTextView {
     var submit: (() -> Void)?
+    var manualSpelling = false
+    override func readSelection(from pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+      guard !manualSpelling else { return false }
+      return super.readSelection(from: pboard, type: type)
+    }
+    override func paste(_ sender: Any?) {
+      if !manualSpelling { super.paste(sender) }
+    }
     override func keyDown(with event: NSEvent) {
       if [36, 76].contains(Int(event.keyCode)), !event.modifierFlags.contains(.shift),
         !hasMarkedText()
@@ -24,6 +61,7 @@ struct LookupInput: NSViewRepresentable {
       guard let editor = notification.object as? NSTextView else { return }
       let text = editor.string
       parent.text = text
+      guard !parent.manualSpelling else { return }
       pendingSpellingCheck?.cancel()
       let inputRange = NSRange(text.startIndex..., in: text)
       editor.layoutManager?.removeTemporaryAttribute(.underlineStyle, forCharacterRange: inputRange)
@@ -62,7 +100,13 @@ struct LookupInput: NSViewRepresentable {
     let view = NSScrollView()
     let editor = Editor()
     editor.isRichText = false
-    editor.isContinuousSpellCheckingEnabled = true
+    editor.manualSpelling = manualSpelling
+    editor.isContinuousSpellCheckingEnabled = !manualSpelling
+    if manualSpelling {
+      editor.isAutomaticTextReplacementEnabled = false
+      editor.isAutomaticTextCompletionEnabled = false
+      editor.unregisterDraggedTypes()
+    }
     editor.isAutomaticSpellingCorrectionEnabled = false
     editor.allowsUndo = true
     editor.isVerticallyResizable = true
@@ -75,12 +119,19 @@ struct LookupInput: NSViewRepresentable {
     editor.setAccessibilityLabel("Word or sentence")
     view.documentView = editor
     view.hasVerticalScroller = true
-    DispatchQueue.main.async { editor.window?.makeFirstResponder(editor) }
+    editor.string = text
+    DispatchQueue.main.async {
+      guard let window = editor.window, window.makeFirstResponder(editor) else { return }
+      editor.selectAll(nil)
+    }
     return view
   }
   func updateNSView(_ view: NSScrollView, context: Context) {
     context.coordinator.parent = self
-    if let e = view.documentView as? Editor, e.string != text { e.string = text }
+    if let e = view.documentView as? Editor {
+      e.submit = submit
+      if !e.hasMarkedText(), e.string != text { e.string = text }
+    }
   }
 }
 struct Listen: View {
@@ -161,7 +212,7 @@ struct Popup: View {
             ForEach(m.turns) { turn in
               Divider()
               Text(turn.question).bold()
-              Text(turn.answer.isEmpty ? "…" : turn.answer)
+              Text(followUpMarkdown(turn.answer.isEmpty ? "…" : turn.answer))
             }
             if !m.failure.isEmpty {
               Text(m.failure).foregroundColor(.red)
@@ -202,130 +253,225 @@ extension View {
 struct SettingsView: View {
   @ObservedObject var m: Reader
   @ObservedObject var speech: Speech
-  @State private var address = ""
-  @State private var addressError = ""
+  private enum Page: CaseIterable {
+    case reading, connection, speech, loading, cache
+
+    var label: (en: String, zh: String, icon: String, color: Color) {
+      switch self {
+      case .reading: return ("Reading", "阅读", "book.fill", .blue)
+      case .connection: return ("AI Models", "AI 模型", "server.rack", .indigo)
+      case .speech: return ("Pronunciation", "发音", "waveform", .orange)
+      case .loading: return ("Model Loading", "模型加载管理", "memorychip.fill", .teal)
+      case .cache: return ("Storage & Cache", "存储与缓存", "internaldrive.fill", .gray)
+      }
+    }
+  }
+
+  @State private var selection: Page?
+
+  init(m: Reader, speech: Speech, showStorage: Bool = false) {
+    self.m = m
+    self.speech = speech
+    _selection = State(initialValue: showStorage ? .cache : .reading)
+  }
+
   var body: some View {
-    Form {
-      Section(m.t("Ollama connection", "本机 Ollama")) {
-        TextField(m.t("Server address", "服务地址"), text: $address)
-        HStack {
-          Button(m.t("Connect and refresh models", "连接并刷新模型")) {
-            do {
-              m.prefs.ollamaUrl = try Ollama.address(address)
-              address = m.prefs.ollamaUrl
-              addressError = ""
-              Task { await m.refreshModels() }
-            } catch { addressError = error.localizedDescription }
-          }.settingsActionStyle()
-          Text(addressError.isEmpty ? m.connection : addressError)
+    HSplitView {
+      List(Page.allCases, id: \.self, selection: $selection) { page in
+        let item = page.label
+        Label {
+          Text(m.t(item.en, item.zh))
+        } icon: {
+          Image(systemName: item.icon)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: 23, height: 23)
+            .background(item.color, in: RoundedRectangle(cornerRadius: 6))
         }
-        Picker(m.t("Model", "模型"), selection: $m.prefs.model) {
-          Text(m.t("Choose a model", "选择模型")).tag("")
-          if !m.prefs.model.isEmpty && !m.models.contains(where: { $0.name == m.prefs.model }) {
-            Text(m.prefs.model).tag(m.prefs.model)
-          }
-          ForEach(m.models) { model in Text(model.name + "  " + model.parameters).tag(model.name) }
-        }
+        .padding(.vertical, 3)
+        .tag(page)
       }
-      Section(m.t("Reading", "阅读")) {
-        Toggle(m.t("Explain as you read", "阅读时讲解"), isOn: $m.prefs.enabled)
-        Button(m.t("Global shortcut", "全局快捷键") + "  " + m.shortcut) { m.record?() }
+      .listStyle(.sidebar)
+      .frame(minWidth: 155, idealWidth: 180, maxWidth: 230)
+
+      VStack(alignment: .leading, spacing: 0) {
+        let page = selection ?? .reading
+        Text(m.t(page.label.en, page.label.zh))
+          .font(.title.bold())
+          .padding(.horizontal, 20)
+          .padding(.top, 20)
+          .accessibilityAddTraits(.isHeader)
+        Form {
+          switch page {
+          case .reading: readingSettings
+          case .connection: ModelSettings(m: m)
+          case .speech: speechSettings
+          case .loading: loadingSettings
+          case .cache: cacheSettings
+          }
+        }
+        .formStyle(.grouped)
+        .onAppear { if page == .cache { m.refreshCache() } }
+        .id(page)
+      }
+      .frame(minWidth: 425, maxWidth: .infinity, maxHeight: .infinity)
+    }
+  }
+
+  @ViewBuilder private var readingSettings: some View {
+    Section(m.t("Lookup", "查词")) {
+      Toggle(m.t("Explain as you read", "阅读时讲解"), isOn: $m.prefs.enabled)
+      LabeledContent(m.t("Global shortcut", "全局快捷键")) {
+        Button(m.shortcut.isEmpty ? m.t("Set shortcut", "设置快捷键") : m.shortcut) { m.record?() }
           .settingsActionStyle()
-        Picker(m.t("Interface language", "界面语言"), selection: $m.prefs.uiLanguage) {
-          Text("简体中文").tag("zh-CN")
-          Text("English").tag("en")
-        }
-        Picker(m.t("Chinese explanations", "中文讲解"), selection: $m.prefs.chinese) {
-          Text("简体中文").tag("simplified")
-          Text("繁體中文").tag("traditional")
-        }
       }
-      Section(m.t("Pronunciation", "发音")) {
-        Picker(m.t("Voice", "音色"), selection: $m.prefs.voice) {
-          ForEach(Preferences.voices, id: \.self) { voice in
-            let name = voice.split(separator: "_").last.map { String($0).capitalized } ?? voice
-            Text(
-              name + " · " + (voice.hasPrefix("b") ? m.t("British", "英式") : m.t("American", "美式"))
-            ).tag(voice)
-          }
-        }
-        Picker(m.t("Speed", "语速"), selection: $m.prefs.speed) {
-          ForEach([0.75, 1, 1.25], id: \.self) { s in Text(String(s) + "×").tag(s) }
-        }
-        HStack {
-          Button(m.t("Preview / Stop", "试听 / 停止")) { speech.speak("A little clarity.") }
-            .settingsActionStyle()
+    }
+    Section(m.t("Language", "语言")) {
+      Picker(m.t("Interface language", "界面语言"), selection: $m.prefs.uiLanguage) {
+        Text("简体中文").tag("zh-CN")
+        Text("English").tag("en")
+      }
+      Picker(m.t("Chinese explanations", "中文讲解"), selection: $m.prefs.chinese) {
+        Text("简体中文").tag("simplified")
+        Text("繁體中文").tag("traditional")
+      }
+    }
+  }
+
+  @ViewBuilder private var speechSettings: some View {
+    Section(m.t("Playback", "播放")) {
+      Picker(m.t("Voice", "音色"), selection: $m.prefs.voice) {
+        ForEach(Preferences.voices, id: \.self) { voice in
+          let name = voice.split(separator: "_").last.map { String($0).capitalized } ?? voice
           Text(
-            speech.active != nil
-              ? m.t("Active", "工作中") : speech.loaded ? m.t("Loaded", "已加载") : m.t("Released", "已释放")
-          )
+            name + " · " + (voice.hasPrefix("b") ? m.t("British", "英式") : m.t("American", "美式"))
+          ).tag(voice)
         }
-        if let deadline = speech.releaseAt {
-          TimelineView(.periodic(from: .now, by: 1)) { tick in
-            Text(
-              m.t("Release in", "预计释放倒计时") + " "
-                + String(max(0, Int(ceil(deadline.timeIntervalSince(tick.date))))) + " s")
+      }
+      Picker(m.t("Speed", "语速"), selection: $m.prefs.speed) {
+        ForEach(Preferences.speeds, id: \.self) { s in Text(String(s) + "×").tag(s) }
+      }
+      HStack {
+        Button(m.t("Preview / Stop", "试听 / 停止")) { speech.speak("A little clarity.") }
+          .settingsActionStyle()
+        Text(
+          speech.active != nil
+            ? m.t("Active", "工作中") : speech.loaded ? m.t("Loaded", "已加载") : m.t("Released", "已释放")
+        )
+      }
+    }
+    if !speech.error.isEmpty { Text(speech.error).foregroundColor(.red) }
+  }
+
+  @ViewBuilder private var loadingSettings: some View {
+    Section(m.t("Speech · Kokoro", "语音 · Kokoro")) {
+      idleField(\.speechIdleMinutes)
+      TimelineView(.periodic(from: .now, by: 1)) { tick in
+        resourceRow("Kokoro", speech.memoryBytes, speech.active != nil, speech.releaseAt, tick.date)
+      }
+    }
+    Section(m.t("Language model · Ollama", "语言模型 · Ollama")) {
+      idleField(\.modelIdleMinutes)
+      if m.client.engine.enabled {
+        TimelineView(.periodic(from: .now, by: 1)) { tick in
+          let engine = m.client.engine
+          resourceRow(m.t("Built-in Ollama", "内置 Ollama"), engine.memoryBytes,
+                      engine.active, engine.releaseAt, tick.date)
+        }
+      } else {
+        Text(m.t("External Ollama receives this duration with the next request and manages release itself.",
+                 "下次请求会将此时长发送给外部 Ollama，由外部服务自行释放模型。"))
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    Text(m.t("Each timer starts when its own task finishes. Memory includes worker processes.",
+             "两个模型各自在任务结束后开始倒计时。物理内存占用包含子进程。"))
+      .font(.caption).foregroundStyle(.secondary)
+  }
+
+  private func idleField(_ key: WritableKeyPath<Preferences, Double>) -> some View {
+    let label = m.t("Release after idle minutes", "空闲释放时间（分钟）")
+    return HStack {
+      Text(label).accessibilityHidden(true)
+      Spacer()
+      TextField(label, value: Binding(
+        get: { m.prefs[keyPath: key] },
+        set: { value in
+          if value.isFinite {
+            m.prefs[keyPath: key] = min(1440, max(0.5, (value * 10).rounded() / 10))
+          }
+        }), format: .number.precision(.fractionLength(1))
+      ).labelsHidden().frame(width: 75)
+    }
+  }
+
+  private func resourceRow(_ name: String, _ bytes: Int64?, _ active: Bool, _ date: Date?, _ now: Date) -> some View {
+    let seconds = max(0, Int(ceil(date?.timeIntervalSince(now) ?? 0)))
+    let state = active ? m.t("In use", "工作中") : date == nil ? m.t("Released", "已释放")
+      : seconds == 0 ? m.t("Pending release", "等待释放")
+      : m.t("Release in ", "释放倒计时 ") + String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    return HStack {
+      Text(name).fontWeight(.medium)
+      Spacer()
+      Text(bytes.map { $0 == 0 ? "0 MB" : ByteCountFormatter.string(fromByteCount: $0, countStyle: .memory) } ?? "—")
+      Text(state).foregroundStyle(.secondary).frame(minWidth: 122, alignment: .trailing)
+    }.monospacedDigit()
+  }
+
+  private func chooseFolder() {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.directoryURL = m.dataFolder
+    panel.prompt = m.t("Choose data folder", "选择数据文件夹")
+    if panel.runModal() == .OK, let url = panel.url { m.useFolder(url) }
+  }
+
+  @ViewBuilder private var cacheSettings: some View {
+    Section(m.t("Data folder", "数据文件夹")) {
+      HStack {
+        Text(m.dataFolder?.path ?? m.t("Not selected", "尚未选择"))
+          .textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+        Spacer()
+        Button(m.t("Choose folder…", "选择文件夹…")) { chooseFolder() }.settingsActionStyle()
+      }
+      Text(m.t("Daily study files and the PopupCache folder are stored separately. Switching folders keeps existing files in place.",
+               "每日学习文件与 PopupCache 弹窗缓存分开保存。切换目录后，原文件保留在原处。"))
+        .font(.caption).foregroundStyle(.secondary)
+      if !m.folderError.isEmpty { Text(m.folderError).foregroundStyle(.red) }
+    }
+    ForEach(["text", "audio"], id: \.self) { kind in
+      Section(kind == "text" ? m.t("Popup word cache", "弹窗单词缓存") : m.t("Popup audio cache", "弹窗语音缓存")) {
+        Toggle(
+          m.t("Enable cache", "启用缓存"),
+          isOn: kind == "text" ? $m.prefs.textEnabled : $m.prefs.audioEnabled)
+        Picker(
+          m.t("Retention (days)", "保留天数"),
+          selection: kind == "text" ? $m.prefs.textDays : $m.prefs.audioDays
+        ) { ForEach([1, 7, 30], id: \.self) { Text(String($0)).tag($0) } }
+        if kind == "audio" {
+          Picker(m.t("Capacity", "容量"), selection: $m.prefs.audioMB) {
+            ForEach([64, 128, 256], id: \.self) { Text("\($0) MB").tag($0) }
           }
         }
-        if !speech.error.isEmpty { Text(speech.error).foregroundColor(.red) }
+        LabeledContent(m.t("Cached items", "已缓存条数")) {
+          Text(m.cacheSummaries[kind].map { String($0.count) } ?? "—")
+        }
+        LabeledContent(m.t("Total size", "总大小")) {
+          Text(m.cacheSummaries[kind].map {
+            $0.bytes == 0 ? "0 B" : ByteCountFormatter.string(fromByteCount: $0.bytes, countStyle: .file)
+          } ?? "—")
+        }
         HStack {
-          let label = m.t("Release models after idle minutes", "模型空闲释放时间（分钟）")
-          Text(label).accessibilityHidden(true)
-          TextField(
-            label,
-            value: Binding(
-              get: { m.prefs.speechIdleMinutes },
-              set: {
-                if $0.isFinite {
-                  m.prefs.speechIdleMinutes = min(1440, max(0.5, ($0 * 10).rounded() / 10))
-                }
-              }), format: .number.precision(.fractionLength(1))
-          ).labelsHidden().frame(width: 75)
-        }
-      }
-      ForEach(["text", "audio"], id: \.self) { kind in
-        Section(kind == "text" ? m.t("Word cache", "单词缓存") : m.t("Audio cache", "语音缓存")) {
-          Toggle(
-            m.t("Enable cache", "启用缓存"),
-            isOn: kind == "text" ? $m.prefs.textEnabled : $m.prefs.audioEnabled)
-          Picker(
-            m.t("Retention (days)", "保留天数"),
-            selection: kind == "text" ? $m.prefs.textDays : $m.prefs.audioDays
-          ) { ForEach([1, 7, 30], id: \.self) { Text(String($0)).tag($0) } }
-          if kind == "audio" {
-            Picker(m.t("Capacity", "容量"), selection: $m.prefs.audioMB) {
-              ForEach([64, 128, 256], id: \.self) { Text("\($0) MB").tag($0) }
-            }
-          }
-          let rows = m.rows[kind] ?? []
-          HStack {
-            Text(
-              "\(rows.count) · "
-                + ByteCountFormatter.string(
-                  fromByteCount: Int64(rows.reduce(0) { $0 + $1.size }), countStyle: .file))
-            Spacer()
-            Button(m.t("Refresh", "刷新")) { m.refreshCache() }
-            Button(m.t("Clear", "清空")) {
-              try? m.cache.remove(kind)
-              m.refreshCache()
-            }
-          }
-          ForEach(Array(rows.prefix(10))) { row in
-            HStack {
-              Text(row.label).lineLimit(1)
-              Spacer()
-              Button(m.t("Delete", "删除")) {
-                try? m.cache.remove(kind, id: row.id)
-                m.refreshCache()
-              }
-            }
+          Spacer()
+          Button(m.t("Refresh", "刷新")) { m.refreshCache() }
+          Button(m.t("Clear cache", "清空缓存")) {
+            try? m.cache.remove(kind)
+            m.refreshCache()
           }
         }
       }
-    }.formStyle(.grouped).frame(minWidth: 520, minHeight: 420).task {
-      address = m.prefs.ollamaUrl
-      m.refreshCache()
-      await m.refreshModels()
     }
   }
 }

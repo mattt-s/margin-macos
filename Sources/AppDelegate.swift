@@ -6,6 +6,34 @@ import SwiftUI
 
 private let signature: OSType = 0x4D52_474E
 
+extension NSWindow {
+  func handleWindowShortcut(_ event: NSEvent) -> Bool {
+    guard event.type == .keyDown, attachedSheet == nil,
+          event.modifierFlags.intersection([.command, .control, .option, .shift]) == .command
+    else { return false }
+    switch event.charactersIgnoringModifiers?.lowercased() {
+    case "m" where styleMask.contains(.miniaturizable):
+      if !event.isARepeat { miniaturize(nil) }
+    case "w":
+      if !event.isARepeat {
+        if self is InputPanel { orderOut(nil) } else { performClose(nil) }
+      }
+    default: return false
+    }
+    return true
+  }
+}
+
+final class SettingsWindow: NSWindow {
+  override func sendEvent(_ event: NSEvent) {
+    if !handleWindowShortcut(event) { super.sendEvent(event) }
+  }
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    handleWindowShortcut(event) || super.performKeyEquivalent(with: event)
+  }
+}
+
 final class InputPanel: NSPanel {
   var dismissed: (() -> Void)?
   private var monitors: [Any] = []
@@ -41,6 +69,7 @@ final class InputPanel: NSPanel {
   }
 
   override func sendEvent(_ event: NSEvent) {
+    if handleWindowShortcut(event) { return }
     if event.type == .keyDown, event.keyCode == UInt16(kVK_Escape),
       (firstResponder as? NSTextInputClient)?.hasMarkedText() != true
     {
@@ -50,6 +79,7 @@ final class InputPanel: NSPanel {
     super.sendEvent(event)
   }
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if handleWindowShortcut(event) { return true }
     let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
     if event.type == .keyDown, modifiers == .command {
       let action: Selector
@@ -84,9 +114,32 @@ final class InputPanel: NSPanel {
   let settings = NSWindow(
     contentRect: NSRect(x: 0, y: 0, width: 440, height: 150), styleMask: [.titled, .closable],
     backing: .buffered, defer: false)
-  let preferences = NSWindow(
+  let preferences = SettingsWindow(
     contentRect: NSRect(x: 0, y: 0, width: 980, height: 690),
     styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+  lazy var study = StudyBook(reader: model)
+  private var studyWindow: NSWindow?
+  @objc func showStudy() {
+    panel.orderOut(nil)
+    NSApp.activate(ignoringOtherApps: true)
+    if studyWindow == nil {
+      let window = StudyWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 820),
+        styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+      window.styleMask.insert(.fullSizeContentView)
+      window.titleVisibility = .hidden
+      window.titlebarAppearsTransparent = true
+      window.title = model.t("Daily study", "每日学习")
+      window.collectionBehavior = [.fullScreenPrimary]
+      window.isReleasedWhenClosed = false
+      window.delegate = self
+      window.contentView = NSHostingView(rootView: StudyView(book: study, reader: model, speech: model.speech,
+        showStorage: { [weak self] in self?.presentSettings(showStorage: true) }))
+      window.center()
+      studyWindow = window
+    }
+    if studyWindow?.isMiniaturized == true { studyWindow?.deminiaturize(nil) }
+    studyWindow?.makeKeyAndOrderFront(nil)
+  }
   let feedback = NSTextField(wrappingLabelWithString: "")
   let record = NSButton(title: "录入快捷键", target: nil, action: nil)
   var statusItem: NSStatusItem!
@@ -100,6 +153,7 @@ final class InputPanel: NSPanel {
     let menu = NSMenu()
     menu.addItem(withTitle: "打开输入框", action: #selector(showInput), keyEquivalent: "").target = self
     menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: "").target = self
+    menu.addItem(withTitle: "每日学习…", action: #selector(showStudy), keyEquivalent: "").target = self
     menu.addItem(.separator())
     menu.addItem(
       withTitle: "退出 Margin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -122,12 +176,15 @@ final class InputPanel: NSPanel {
       let chinese = code == "zh-CN"
       menu.items[0].title = chinese ? "打开输入框" : "Open input"
       menu.items[1].title = chinese ? "设置…" : "Settings…"
+      menu.items[2].title = chinese ? "每日学习…" : "Daily study…"
+      self.studyWindow?.title = chinese ? "每日学习" : "Daily study"
       menu.items.last?.title = chinese ? "退出 Margin" : "Quit Margin"
       self.preferences.title = chinese ? "Margin · 设置" : "Margin · Settings"
       self.settings.title = chinese ? "Margin · 快捷键设置" : "Margin · Global shortcut"
       self.record.title = chinese ? "录入快捷键" : "Record shortcut"
     }
 
+    preferences.collectionBehavior = [.fullScreenPrimary]
     preferences.isReleasedWhenClosed = false
     preferences.minSize = NSSize(width: 620, height: 460)
     preferences.center()
@@ -152,6 +209,9 @@ final class InputPanel: NSPanel {
     toolbar.displayMode = .iconOnly
     panel.toolbarStyle = .unified
     panel.toolbar = toolbar
+    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      panel.standardWindowButton(button)?.isHidden = true
+    }
     panel.isFloatingPanel = true
     panel.level = .floating
     panel.hidesOnDeactivate = false
@@ -184,7 +244,7 @@ final class InputPanel: NSPanel {
           return OSStatus(eventNotHandledErr)
         }
         let app = Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue()
-        if app.recorder == nil { app.showInput() }
+        if app.recorder == nil { app.openInput(pasteboard: .general) }
         return noErr
       }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
 
@@ -196,7 +256,12 @@ final class InputPanel: NSPanel {
       feedback.stringValue = model.t(
         "Shortcut unavailable. Choose another combination.", "快捷键注册失败，请选择其他组合。")
     }
-    if saved == nil || hotKey == nil { showSettings() }
+    showStudy()
+  }
+
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    showStudy()
+    return false
   }
 
   private let popupSettings = NSToolbarItem.Identifier("MarginPopupSettings")
@@ -256,11 +321,14 @@ final class InputPanel: NSPanel {
     return true
   }
 
-  @objc func showSettings() {
+  @objc func showSettings() { presentSettings(showStorage: false) }
+
+  private func presentSettings(showStorage: Bool) {
     panel.orderOut(nil)
     NSApp.activate(ignoringOtherApps: true)
 
-    preferences.contentView = NSHostingView(rootView: SettingsView(m: model, speech: model.speech))
+    preferences.contentView = NSHostingView(rootView: SettingsView(m: model, speech: model.speech, showStorage: showStorage))
+    if preferences.isMiniaturized { preferences.deminiaturize(nil) }
     preferences.makeKeyAndOrderFront(nil)
   }
   func stopRecording() {
@@ -268,6 +336,7 @@ final class InputPanel: NSPanel {
     recorder = nil
   }
   func windowWillClose(_ notification: Notification) {
+    if notification.object as? NSWindow === studyWindow { study.cancel() }
     if notification.object as? NSWindow === preferences {
       model.speech.stop()
     }
@@ -383,7 +452,9 @@ final class InputPanel: NSPanel {
     ])
   }
 
-  @objc func showInput() {
+  @objc func showInput() { openInput(pasteboard: nil) }
+
+  func openInput(pasteboard: NSPasteboard?) {
     guard model.prefs.enabled else {
       NSSound.beep()
       return
@@ -391,6 +462,7 @@ final class InputPanel: NSPanel {
     settings.orderOut(nil)
     preferences.orderOut(nil)
     model.reset()
+    model.input = pasteboard?.string(forType: .string) ?? ""
     installPopupContent()
     let point = NSEvent.mouseLocation
     guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) ?? NSScreen.main
@@ -412,6 +484,10 @@ final class InputPanel: NSPanel {
     guard abs(f.height - h) > 1 else { return }
     panel.setFrame(NSRect(x: f.minX, y: f.maxY - h, width: f.width, height: h), display: true)
   }
-  @objc func wake() { model.speech.checkIdle() }
-  func applicationWillTerminate(_ notification: Notification) { model.speech.releaseHelper() }
+  @objc func wake() { model.speech.checkIdle(); model.client.engine.checkIdle() }
+  func applicationWillTerminate(_ notification: Notification) {
+    model.downloadTask?.cancel()
+    model.client.engine.stop()
+    model.speech.releaseHelper()
+  }
 }
