@@ -1709,20 +1709,21 @@ private struct DictationView: View {
                   if checked && !correct(i, part.text) {
                     let term = vocabularyTerm(part.text, first: i == blanks.first)
                     let done = added.contains(StudyLine.key(term))
-                    HStack(spacing: 3) {
-                      Text(part.text)
-                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.green)
-                        .accessibilityLabel(t("Correct spelling", "正确拼写") + " " + part.text)
-                      Button { addToLatest(term) } label: {
-                        Image(systemName: done ? "checkmark.circle.fill" : "plus.circle")
-                          .font(.system(size: 14, weight: .semibold))
-                          .foregroundStyle(done ? Color.green : Color.studyBlue)
-                      }.buttonStyle(.plain).disabled(done)
-                        .help(done ? t("Added to the latest list", "已加入最新单词表")
-                                   : t("Add to the latest vocabulary list", "加入最新一日的单词表"))
-                        .accessibilityLabel(t("Add \(term) to the latest vocabulary list", "把 \(term) 加入最新一日的单词表"))
-                    }.fixedSize().offset(y: 22)
+                    Text(part.text)
+                      .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                      .foregroundStyle(.green)
+                      .accessibilityLabel(t("Correct spelling", "正确拼写") + " " + part.text)
+                      .overlay(alignment: .trailing) {
+                        // Beside the centred correction so the word stays under its blank.
+                        Button { addToLatest(term) } label: {
+                          Image(systemName: done ? "checkmark.circle.fill" : "plus.circle")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(done ? Color.green : Color.studyBlue)
+                        }.buttonStyle(.plain).disabled(done).fixedSize().offset(x: 20)
+                          .help(done ? t("Added to the latest list", "已加入最新单词表")
+                                     : t("Add to the latest vocabulary list", "加入最新一日的单词表"))
+                          .accessibilityLabel(t("Add \(term) to the latest vocabulary list", "把 \(term) 加入最新一日的单词表"))
+                      }.fixedSize().offset(y: 22)
                   }
                 }
                 .padding(.bottom, checked ? 24 : 0)
