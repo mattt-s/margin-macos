@@ -640,6 +640,20 @@ func footprint(_ pid: Int32) -> UInt64 {
         passage.missingTerms(["anatomy", "conflate"]).isEmpty,
         Passage.plainText("*A* __test phrase__ with 2 * 3 and a_b_c.") == "A test phrase with 2 * 3 and a_b_c."
   else { throw MarginError("New passage cleanup failed") }
+  let body = "People learn faster when they rest. Sleep helps memory."
+  for (text, title) in [
+    ("Title: Rest and Memory\n\n" + body, "Rest and Memory"),
+    ("**Title:** Why Rest Matters?\n" + body, "Why Rest Matters?"),
+    ("标题：Rest Helps\nPassage:\n" + body, "Rest Helps"),
+    ("**Rest and Memory** " + body, "Rest and Memory"),
+    ("# Rest and Memory\n" + body, "Rest and Memory"),
+    (body + "\nThey wake up ready.", "Daily Reading"),
+  ] {
+    let parsed = try Passage.generated(from: text)
+    guard parsed.title == title, parsed.sentences.first == "People learn faster when they rest." else {
+      throw MarginError("Title split failed for \(text): \(parsed.title) | \(parsed.sentences)")
+    }
+  }
   let folder = dir.appendingPathComponent("cleanup")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
   let sentence = "**Birds** can fly."

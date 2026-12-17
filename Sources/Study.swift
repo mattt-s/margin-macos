@@ -142,15 +142,36 @@ struct Passage: Codable {
   }
 
   static func generated(from text: String) throws -> Passage {
-    var lines = text.split(whereSeparator: \.isNewline).map {
-      plainText(String($0)).trimmingCharacters(in: .whitespacesAndNewlines)
+    var raw = text.split(whereSeparator: \.isNewline).map {
+      String($0).trimmingCharacters(in: .whitespacesAndNewlines)
     }.filter { !$0.isEmpty }
-    let hasTitle = lines.count > 1 && lines[0].count <= 120
-      && lines[0].range(of: #"[.!?]\s"#, options: .regularExpression) == nil
-      && !lines[0].hasSuffix(".")
-    let title = hasTitle
-      ? lines.removeFirst().trimmingCharacters(in: CharacterSet(charactersIn: "#* "))
-      : "Daily Reading"
+    var heading: String?
+    let label = #"^[#*\s]*(?:title|标题)\s*[:：]\s*"#
+    if let first = raw.first {
+      if first.range(of: label, options: [.regularExpression, .caseInsensitive]) != nil {
+        // Requested format: "Title: ..." on its own line.
+        let value = first.replacingOccurrences(of: label, with: "", options: [.regularExpression, .caseInsensitive])
+        heading = plainText(value).trimmingCharacters(in: CharacterSet(charactersIn: "#*_ "))
+        raw.removeFirst()
+      } else if let bold = first.range(of: #"^#*\s*\*\*([^*]{1,120})\*\*\s*"#, options: .regularExpression),
+                bold.upperBound < first.endIndex {
+        // A bold heading followed by the passage on the same line.
+        heading = String(first[bold]).trimmingCharacters(in: CharacterSet(charactersIn: "#* "))
+        raw[0] = String(first[bold.upperBound...])
+      }
+    }
+    var lines = raw.map { plainText($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { $0.range(of: #"^(?:passage|text|正文)\s*[:：]?$"#,
+                         options: [.regularExpression, .caseInsensitive]) == nil }
+    if heading == nil, lines.count > 1, lines[0].count <= 120,
+       lines[0].range(of: #"[.!?]\s"#, options: .regularExpression) == nil, !lines[0].hasSuffix(".") {
+      heading = lines.removeFirst().trimmingCharacters(in: CharacterSet(charactersIn: "#* "))
+    }
+    lines = lines.map {
+      $0.replacingOccurrences(of: #"^(?:passage|text|正文)\s*[:：]\s*"#, with: "",
+                              options: [.regularExpression, .caseInsensitive])
+    }.filter { !$0.isEmpty }
+    let title = heading.flatMap { $0.isEmpty ? nil : $0 } ?? "Daily Reading"
     guard !lines.isEmpty else { throw MarginError("正文为空。 / Missing passage.") }
     let tokenizer = NLTokenizer(unit: .sentence)
     tokenizer.setLanguage(.english)
@@ -526,7 +547,14 @@ final class StudySheetWriter: @unchecked Sendable {
       Your first priority is to include every listed word and phrase in the English passage.
       Use as much space as needed to cover them all, keeping it as concise as possible.
       Write for \(day.style.rawValue) learners. Natural grammatical inflections are allowed.
-      Return only a title on its own line and the passage in plain text. Do not use Markdown or mark vocabulary.
+      Use exactly this plain-text layout:
+      Title: <a short English title>
+      (blank line)
+      <paragraph 1>
+      (blank line)
+      <paragraph 2, and so on>
+      The first line must contain only "Title:" and the title; never put passage text on it.
+      Do not use Markdown, headings, labels such as "Passage:", or mark vocabulary.
       """, passage: true)
   }
 
@@ -557,6 +585,7 @@ final class StudySheetWriter: @unchecked Sendable {
     guard let day, var passage = day.passage, !summarizing else { return }
     let prefs = reader.prefs
     let numbered = passage.sentences.enumerated().map { "\($0.offset + 1). \($0.element)" }
+    let lang = prefs.chinese == "traditional" ? "Traditional Chinese (繁體中文)" : "Simplified Chinese (简体中文)"
     summaryError = ""
     summarizing = true
     summaryTask = Task {
@@ -565,9 +594,12 @@ final class StudySheetWriter: @unchecked Sendable {
         let output = try await reader.client.chat(prefs, selection: numbered.joined(separator: "\n"),
           mode: "expressions", explanation: nil, history: [], question: nil,
           studyInstruction: """
-            \((day.sourceStyle ?? day.style).instruction) Extract up to 3 reusable writing expressions from
-            the numbered sentences. For each, give the source sentenceNumber, an English pattern
-            with slots, Chinese usage guidance and a fresh English example on another topic with its Chinese translation.
+            \((day.sourceStyle ?? day.style).instruction) Extract every reusable writing expression in
+            the numbered sentences that a learner could use in IELTS writing. There is no fixed number:
+            include all genuinely useful ones and skip only trivial wording. For each, give the source
+            sentenceNumber, an English pattern with slots, usage guidance and a fresh English example on
+            another topic with its translation. Write usage and translation entirely in \(lang)
+            (for example "用于引出让步……"); keep English only inside quoted words, the pattern and the example.
             """, progress: { _ in })
         try Task.checkCancellation()
         try passage.addExpressions(from: Data(output.utf8))
