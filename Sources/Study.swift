@@ -199,7 +199,8 @@ struct Passage: Codable {
     }
     let result = try JSONDecoder().decode(Response.self, from: data)
     guard !result.expressions.isEmpty else { throw MarginError("未生成句式。 / Missing expressions.") }
-    expressions = try result.expressions.map { item in
+    // The prompt asks for at most 10; keep the most useful ones if a model returns more.
+    expressions = try result.expressions.prefix(10).map { item in
       guard item.sentenceNumber > 0, item.sentenceNumber <= sentences.count else {
         throw MarginError("句式引用超出原文范围。 / Invalid sentence reference.")
       }
@@ -594,11 +595,14 @@ final class StudySheetWriter: @unchecked Sendable {
         let output = try await reader.client.chat(prefs, selection: numbered.joined(separator: "\n"),
           mode: "expressions", explanation: nil, history: [], question: nil,
           studyInstruction: """
-            \((day.sourceStyle ?? day.style).instruction) Extract every reusable writing expression in
-            the numbered sentences that a learner could use in IELTS writing. There is no fixed number:
-            include all genuinely useful ones and skip only trivial wording. For each, give the source
-            sentenceNumber, an English pattern with slots, usage guidance and a fresh English example on
-            another topic with its translation. Write usage and translation entirely in \(lang)
+            \((day.sourceStyle ?? day.style).instruction) Pick at most 10 high-frequency
+            expressions from the numbered sentences that IELTS candidates commonly reuse in writing, such as
+            ways to state opinions, concede, contrast, show cause and effect, give examples or conclude.
+            Do NOT extract one expression per sentence: skip sentences whose wording is topic-specific,
+            ordinary or rarely reusable, and return fewer than 10 when fewer are truly common. Order them
+            from most to least useful. For each, give the source sentenceNumber, an English pattern with
+            slots, usage guidance and a fresh English example on another topic with its translation.
+            Write usage and translation entirely in \(lang)
             (for example "用于引出让步……"); keep English only inside quoted words, the pattern and the example.
             """, progress: { _ in })
         try Task.checkCancellation()
