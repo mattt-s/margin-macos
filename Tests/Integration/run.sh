@@ -6,7 +6,7 @@ bundle="$scratch/Margin Verification.app"
 ditto "${1:-Margin.app}" "$bundle"
 test_id="local.margin.native-test.$(uuidgen)"
 plutil -replace CFBundleIdentifier -string "$test_id" "$bundle/Contents/Info.plist"
-swiftc -swift-version 5 -O -target arm64-apple-macos13 Tests/Integration/main.swift Sources/AppDelegate.swift Sources/Reader.swift Sources/Speech.swift Sources/Store.swift Sources/Views.swift Sources/Ollama.swift Sources/ModelManager.swift Sources/ModelStorage.swift Sources/PartialResult.swift Sources/Study.swift Sources/StudyView.swift Sources/StudyTheme.swift -o "$bundle/Contents/MacOS/Margin"
+swiftc -swift-version 5 -O -target arm64-apple-macos13 Tests/Integration/main.swift Sources/AppDelegate.swift Sources/Reader.swift Sources/Speech.swift Sources/Store.swift Sources/Views.swift Sources/Ollama.swift Sources/ModelManager.swift Sources/ModelStorage.swift Sources/PartialResult.swift Sources/Study.swift Sources/StudyView.swift Sources/StudyTheme.swift Sources/RemoteAPI.swift -o "$bundle/Contents/MacOS/Margin"
 codesign --force --sign - "$bundle"
 python3 Tests/Integration/fixture.py "$scratch/port" >"$scratch/fixture.log" 2>&1 &
 server=$!

@@ -1,6 +1,6 @@
 # Margin for macOS
 
-Margin 是 Apple Silicon Mac 上的英语阅读助手，支持 macOS 13 及以上版本。在菜单栏点 Margin 图标进入设置，在「AI 模型」中选择内置引擎或外部 Ollama。使用全局快捷键（默认 Control + Option + M）在指针附近打开输入框。
+Margin 是 Apple Silicon Mac 上的英语阅读助手，支持 macOS 13 及以上版本。在菜单栏点 Margin 图标进入设置，在「AI 模型」中选择内置引擎、外部 Ollama 或远程 API。使用全局快捷键（默认 Control + Option + M）在指针附近打开输入框。
 
 ## 第一次使用
 
@@ -51,9 +51,10 @@ Margin 是 Apple Silicon Mac 上的英语阅读助手，支持 macOS 13 及以�
 
 ## AI 模型
 
-首次选择引擎时，Margin 优先使用已有模型的本机 Ollama。首次升级时，如果外部服务不可用且内置目录已有推荐模型，Margin 会启用内置引擎并保留外部连接设置。两种模式各自记住所选模型，可在「设置 → AI 模型」切换。
+首次选择引擎时，Margin 优先使用已有模型的本机 Ollama。首次升级时，如果外部服务不可用且内置目录已有推荐模型，Margin 会启用内置引擎并保留外部连接设置。三种模式各自记住所选模型，可在「设置 → AI 模型」切换。
 
 - **外部 Ollama** 直接使用本机服务，默认地址为 `http://127.0.0.1:11434`。点「连接并刷新」，在可用模型中点「使用」。无需复制或下载，Margin 不会启动内置引擎，也不会删除外部模型。
+- **远程 API** 通过 API Key 使用云端模型，支持 OpenAI、Claude（Anthropic）、Google Gemini、千问（阿里云百炼），以及其他兼容 OpenAI Chat Completions 或 Anthropic Messages 接口的服务。选择服务商后会自动填好接口地址，可按需修改（例如千问国际站改为 `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`）。粘贴 API Key，点「保存并获取模型」，在列表中点「使用」。服务商不提供模型列表时，可直接输入模型名称再点「使用」。模型较多时，可在列表上方的搜索框输入关键词模糊筛选，忽略大小写和连字符，例如输入 `q3 max` 可找到 `qwen3-max`。「深度思考」开关默认关闭，回答更快、更省费用：千问发送 `enable_thinking: false`，OpenAI 和 Gemini 发送 `reasoning_effort: none`，Claude 不开启 extended thinking。打开后千问发送 `enable_thinking: true`，Claude 使用 2048 tokens 的思考预算，OpenAI 和 Gemini 按模型默认方式思考。部分模型无法关闭思考，会自动去掉该参数重试；其他兼容服务不发送思考参数。每个服务商各自记住所选模型。API Key 存在 macOS 钥匙串中，按接口地址分别保存，只发送给对应地址；更换地址需要重新填写。接口地址必须使用 HTTPS，只有本机服务（如 LM Studio）可以使用 `http://localhost`。使用远程 API 时，解析的文本和追问会发送给该服务商，费用按服务商计费。自行构建的应用每次重新签名后，首次读取钥匙串时 macOS 可能询问是否允许访问。
 - **内置** 需要 macOS 14 或更高版本，无需另外安装 Ollama。推荐列表显示预估下载大小和建议 GPU、统一内存，配置建议仅供选型参考。点击「下载」可查看进度与速度，也可取消。下载需要联网，模型保存在本机，下载完成后可在「可用模型」中选择或确认删除。日常学习优先推荐 Qwen3.5 4B。切换到外部或退出应用时会停止内置引擎。
 
 ### 内置模型存储

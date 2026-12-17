@@ -5,8 +5,22 @@ import SQLite3
 struct Preferences: Codable, Equatable {
   var enabled = true, uiLanguage = "zh-CN", chinese = "simplified", model = "",
     ollamaUrl = "http://127.0.0.1:11434"
-  var modelSource: String { builtIn == true ? "margin:built-in" : ollamaUrl }
+  var modelSource: String {
+    if remote == true { return "remote:" + (remoteProvider.anthropic ? "anthropic:" : "openai:") + remoteBase }
+    return builtIn == true ? "margin:built-in" : ollamaUrl
+  }
   var builtIn: Bool?
+  // Optional so preferences saved by older versions still decode.
+  var remote: Bool?
+  var remoteProviderId: String?
+  var remoteBases: [String: String]?
+  var remoteModels: [String: String]?
+  var remoteThinking: Bool?
+  var remoteProvider: RemoteProvider { RemoteProvider.named(remoteProviderId) }
+  var remoteBase: String {
+    get { remoteBases?[remoteProvider.id] ?? remoteProvider.base }
+    set { remoteBases = (remoteBases ?? [:]).merging([remoteProvider.id: newValue]) { $1 } }
+  }
   var externalModel: String?
   var internalModel: String?
   var voice = "af_heart", speed = 1.0, speechIdleMinutes = 5.0
@@ -18,6 +32,15 @@ struct Preferences: Codable, Equatable {
   var textEnabled = true, audioEnabled = true, textDays = 7, audioDays = 30, audioMB = 128
   static let speeds = [0.75, 1.0, 1.25]
   static let voices = ["af_heart", "af_bella", "am_michael", "bf_emma", "bf_isabella", "bm_george"]
+  mutating func storeCurrentModel() {
+    if remote == true {
+      remoteModels = (remoteModels ?? [:]).merging([remoteProvider.id: model]) { $1 }
+    } else if builtIn == true { internalModel = model } else { externalModel = model }
+  }
+  mutating func restoreModel() {
+    model = (remote == true ? remoteModels?[remoteProvider.id]
+             : builtIn == true ? internalModel : externalModel) ?? ""
+  }
   func days(_ kind: String) -> Int { kind == "audio" ? audioDays : textDays }
   func capacity(_ kind: String) -> Int { (kind == "audio" ? audioMB : 8) * 1_048_576 }
   func allows(_ kind: String) -> Bool { kind == "audio" ? audioEnabled : textEnabled }

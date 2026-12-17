@@ -1248,6 +1248,94 @@ private final class FullScreenTransition: @unchecked Sendable {
   print("Returned to external model")
 }
 
+@MainActor func checkRemoteAPI(_ model: Reader) async throws {
+  let base = CommandLine.arguments[2] + "/v1"
+  defer { APIKeychain.delete(base) }
+  for bad in ["http://example.com/v1", "ftp://api.openai.com", "https://user:pw@api.openai.com/v1",
+              "https://api.openai.com/v1?x=1"] {
+    guard (try? RemoteAPI.address(bad)) == nil else { throw MarginError("Accepted \(bad)") }
+  }
+  guard try RemoteAPI.address("https://API.openai.com/v1/") == "https://api.openai.com/v1",
+        try RemoteAPI.address(base + "/") == base else { throw MarginError("Address normalization failed") }
+  model.prefs.model = "margin-fixture"
+  model.prefs.ollamaUrl = CommandLine.arguments[2]
+  model.prefs.builtIn = false
+  model.switchEngine(.remote)
+  model.switchProvider("custom-openai")
+  model.prefs.remoteBase = base
+  guard !model.client.engine.enabled, model.prefs.externalModel == "margin-fixture",
+        model.prefs.modelSource == "remote:openai:" + base else { throw MarginError("Remote switch failed") }
+  await model.refreshModels()
+  guard model.models.isEmpty, model.connection.contains("API Key") else {
+    throw MarginError("Missing key was not reported: \(model.connection)")
+  }
+  APIKeychain.delete(base)
+  try APIKeychain.save("wrong-key", for: base)
+  await model.refreshModels()
+  guard model.connection.contains("HTTP 401"), model.connection.contains("invalid api key") else {
+    throw MarginError("401 not reported: \(model.connection)")
+  }
+  try APIKeychain.save("fixture-key", for: base)
+  guard APIKeychain.read(base) == "fixture-key" else { throw MarginError("Keychain update failed") }
+  await model.refreshModels()
+  guard model.models.map(\.name) == ["fixture-chat"] else { throw MarginError("Model list: \(model.models)") }
+  model.prefs.model = "fixture-chat"
+  for provider in ["custom-openai", "custom-anthropic"] {
+    model.switchProvider(provider)
+    model.prefs.remoteBase = base
+    model.prefs.model = "fixture-chat"
+    await model.refreshModels()
+    guard model.models.map(\.name) == ["fixture-chat"] else { throw MarginError("\(provider) list failed") }
+    var previews = 0
+    let raw = try await model.client.chat(model.prefs, selection: "margin", mode: "word", explanation: nil,
+      history: [], question: nil) { prefix in
+        if PartialResult.read(prefix, mode: "word") != nil { previews += 1 }
+      }
+    let parsed = try JSONDecoder().decode(Explanation.self, from: Data(raw.utf8)).validated("word")
+    guard parsed.meaning == "页边", previews > 0 else { throw MarginError("\(provider) word failed: \(raw)") }
+    let gloss = try await model.client.chat(model.prefs, selection: "margin", mode: "selection",
+      explanation: nil, history: [], question: nil) { _ in }
+    let answer = try await model.client.chat(model.prefs, selection: "margin", mode: "word",
+      explanation: parsed, history: [Turn(question: "Q0", answer: "A0")], question: "Q1") { _ in }
+    guard gloss == "页边、余地", answer == "Remote follow-up Q1" else {
+      throw MarginError("\(provider) chat failed: \(gloss) \(answer)")
+    }
+  }
+  print("Remote OpenAI-compatible and Anthropic protocols, keychain and errors verified")
+  let names = ["qwen-flash", "qwen3-max", "qwen-plus", "gpt-5-mini", "text-flash-001"]
+    .map { ModelChoice(name: $0, parameters: "") }
+  guard RemoteAPI.filter(names, "FLASH").map(\.name) == ["qwen-flash", "text-flash-001"],
+        RemoteAPI.filter(names, "q3 max").map(\.name) == ["qwen3-max"],
+        RemoteAPI.filter(names, "gpt5m").map(\.name) == ["gpt-5-mini"],
+        RemoteAPI.filter(names, " ").count == names.count else { throw MarginError("Model search failed") }
+  func thinking(_ base: String, _ anthropic: Bool = false, _ on: Bool = false) -> String {
+    let options = RemoteAPI.thinkingOptions(base: base, anthropic: anthropic, thinking: on)
+    return String(decoding: try! JSONSerialization.data(withJSONObject: options, options: .sortedKeys),
+                  as: UTF8.self)
+  }
+  guard thinking("https://dashscope.aliyuncs.com/compatible-mode/v1") == #"{"enable_thinking":false}"#,
+        thinking("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", false, true)
+          == #"{"enable_thinking":true}"#,
+        thinking("https://api.openai.com/v1") == #"{"reasoning_effort":"none"}"#,
+        thinking("https://generativelanguage.googleapis.com/v1beta/openai") == #"{"reasoning_effort":"none"}"#,
+        thinking("https://api.openai.com/v1", false, true) == "{}",
+        thinking("https://api.anthropic.com/v1", true) == "{}",
+        thinking("https://api.anthropic.com/v1", true, true).contains(#""type":"enabled""#),
+        thinking(base) == "{}" else { throw MarginError("Thinking switches failed") }
+  print("Model search and thinking switches verified")
+  model.switchProvider("custom-openai")
+  guard model.prefs.model == "fixture-chat", model.prefs.remoteModels?["custom-anthropic"] == "fixture-chat"
+  else { throw MarginError("Provider model memory failed") }
+  let view = NSHostingView(rootView: Form { ModelSettings(m: model) }.formStyle(.grouped))
+  view.frame = NSRect(x: 0, y: 0, width: 480, height: 540)
+  view.layoutSubtreeIfNeeded()
+  model.switchEngine(.ollama)
+  try await waitFor({ !model.connection.isEmpty })
+  guard model.prefs.remote == false, model.prefs.model == "margin-fixture",
+        model.prefs.modelSource == CommandLine.arguments[2] else { throw MarginError("Return to Ollama failed") }
+  print("Returned to external Ollama")
+}
+
 @MainActor func checkModelStorage(_ m: Reader, _ dir: URL) async throws {
   let fm = FileManager.default
   let engine = m.client.engine
@@ -1437,6 +1525,9 @@ private final class FullScreenTransition: @unchecked Sendable {
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "model-storage" {
     return try await checkModelStorage(model, dir)
+  }
+  if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "remote-api" {
+    return try await checkRemoteAPI(model)
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "engine" {
     return try await checkEngine(model, dir)

@@ -68,6 +68,7 @@ private final class LocalOnly: NSObject, URLSessionTaskDelegate {
 }
 final class Ollama {
   let engine: BuiltinEngine
+  let remote = RemoteAPI()
   @MainActor init(directory: URL) { engine = BuiltinEngine(directory: directory) }
 
   func endpoint(_ p: Preferences) async throws -> String {
@@ -240,12 +241,19 @@ final class Ollama {
     _ p: Preferences, selection: String, mode: String, explanation: (any Encodable)?, history: [Turn],
     question: String?, studyInstruction: String?, progress: @escaping @MainActor (String) -> Void
   ) async throws -> String {
-    guard !p.model.isEmpty else { throw MarginError("Choose an Ollama model in Settings.") }
-    let base = try await endpoint(p)
-    let (data, r) = try await session.data(
-      for: request(base, "/api/show", ["model": p.model]))
-    try check(r)
-    let info = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    guard !p.model.isEmpty else {
+      throw MarginError(p.remote == true ? "请在设置中选择模型。 / Choose a model in Settings."
+                                         : "Choose an Ollama model in Settings.")
+    }
+    let remoteMode = p.remote == true
+    let base = remoteMode ? "" : try await endpoint(p)
+    var info: [String: Any] = [:]
+    if !remoteMode {
+      let (data, r) = try await session.data(
+        for: request(base, "/api/show", ["model": p.model]))
+      try check(r)
+      info = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+    }
     if let caps = info["capabilities"] as? [String], !caps.contains("completion") {
       throw MarginError("Choose a model that supports chat.")
     }
@@ -341,6 +349,20 @@ final class Ollama {
     }
     if studyInstruction != nil {
       body["options"] = ["temperature": 0.45, "num_predict": 5000, "num_ctx": 8192] as [String: Any]
+    }
+    if remoteMode {
+      let options = body["options"] as? [String: Any]
+      let json = orderedFormat != nil || body["format"] != nil
+      let provider = p.remoteProvider
+      // Hosted models may spend hidden reasoning tokens, so allow more than Ollama's budgets.
+      return try await remote.chat(
+        base: p.remoteBase, key: APIKeychain.read(try RemoteAPI.address(p.remoteBase)) ?? "",
+        anthropic: provider.anthropic, model: p.model, system: messages.first?["content"] ?? "",
+        messages: messages.dropFirst().map { RemoteMessage(role: $0["role"]!, content: $0["content"]!) },
+        json: json, maxTokens: question == nil ? 8192 : 4096,
+        temperature: options?["temperature"] as? Double,
+        thinking: p.remoteThinking == true,
+        limit: question == nil ? 100000 : 6000, progress: progress)
     }
     body["messages"] = messages
     let chatRequest = try request(base, "/api/chat", body, orderedFormat: orderedFormat)
