@@ -11,7 +11,78 @@ class Ollama(BaseHTTPRequestHandler):
     feedback_counts = {}
 
     def do_GET(self):
+        if self.path.startswith("/v1/models"):
+            if not self.authorized():
+                return
+            ids = ["fixture-chat", "text-embedding-3-small"]
+            if self.headers.get("x-api-key"):
+                self.send_json({"data": [{"id": i, "display_name": i.title()} for i in ids],
+                                "has_more": False})
+            else:
+                self.send_json({"object": "list", "data": [{"id": i} for i in ids]})
+            return
         self.send_json({"models": [{"name": "margin-fixture"}]})
+
+    def authorized(self):
+        anthropic = self.headers.get("x-api-key")
+        if anthropic:
+            assert self.headers.get("anthropic-version") == "2023-06-01"
+            assert self.headers.get("Authorization") is None
+        key = anthropic or (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+        if key != "fixture-key":
+            body = json.dumps({"error": {"message": "invalid api key"}}).encode()
+            self.send_response(401)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return False
+        return True
+
+    def remote(self, body):
+        """OpenAI-compatible and Anthropic Messages streams for the remote API path."""
+        if not self.authorized():
+            return
+        anthropic = self.path == "/v1/messages"
+        assert body["stream"] and body["model"] == "fixture-chat"
+        if anthropic:
+            system, messages = body["system"], body["messages"]
+            assert body["max_tokens"] > 0 and "response_format" not in body
+        else:
+            assert body["messages"][0]["role"] == "system" and body["max_tokens"] > 0
+            system, messages = body["messages"][0]["content"], body["messages"][1:]
+        roles = [m["role"] for m in messages]
+        assert roles[0] == "user" and all(a != b for a, b in zip(roles, roles[1:])), roles
+        json_mode = "Return JSON in schema order" in system
+        assert anthropic or (("response_format" in body) == json_mode)
+        if '"const" : "word"' in system or '"const": "word"' in system:
+            content = json.dumps(dict(mode="word", meaning="页边", partOfSpeech="名词",
+                                      examples=[dict(english="A margin.", chinese="页边。")] * 3))
+            if anthropic:
+                content = "```json\n" + content + "\n```"
+        elif "dictionary" in system:
+            content = "页边、余地"
+        else:
+            content = "Remote follow-up " + messages[-1]["content"]
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        chunks = [content[i:i + 9] for i in range(0, len(content), 9)]
+        if anthropic:
+            events = [("message_start", {"type": "message_start"})]
+            events += [("content_block_delta", {"type": "content_block_delta", "index": 0,
+                        "delta": {"type": "text_delta", "text": c}}) for c in chunks]
+            events += [("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}),
+                       ("message_stop", {"type": "message_stop"})]
+            for name, data in events:
+                self.wfile.write(f"event: {name}\ndata: {json.dumps(data)}\n\n".encode())
+        else:
+            for c in chunks:
+                row = {"choices": [{"index": 0, "delta": {"content": c}, "finish_reason": None}]}
+                self.wfile.write(f"data: {json.dumps(row)}\n\n".encode())
+            row = {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+            self.wfile.write(f"data: {json.dumps(row)}\n\ndata: [DONE]\n\n".encode())
+        self.wfile.flush()
 
     def send_json(self, obj):
         self.send_response(200)
@@ -20,6 +91,9 @@ class Ollama(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path in ("/v1/chat/completions", "/v1/messages"):
+            self.remote(body)
+            return
         if self.path == "/api/pull":
             assert body["stream"]
             self.send_response(200)

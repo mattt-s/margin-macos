@@ -37,7 +37,7 @@ xcrun swiftc -swift-version 5 -target arm64-apple-macos13 -O SpeechHelper/*.swif
     "$fp32/espeak-build/src/libespeak-ng/libespeak-ng.a" "$fp32/espeak-build/src/ucd-tools/libucd.a" \
     "$pkg/lib/libonnxruntime.1.17.1.dylib" -Xlinker -rpath -Xlinker '@executable_path/../Frameworks' -o "$bundle/MacOS/MarginSpeech"
 codesign -f -s - "$bundle/MacOS/MarginSpeech"
-xcrun swiftc -swift-version 5 -target arm64-apple-macos13 -O Sources/main.swift Sources/AppDelegate.swift Sources/Views.swift Sources/Reader.swift Sources/Speech.swift Sources/Store.swift Sources/Ollama.swift Sources/ModelManager.swift Sources/ModelStorage.swift Sources/PartialResult.swift Sources/Study.swift Sources/StudyView.swift Sources/StudyTheme.swift -o "$bundle/MacOS/Margin"
+xcrun swiftc -swift-version 5 -target arm64-apple-macos13 -O Sources/main.swift Sources/AppDelegate.swift Sources/Views.swift Sources/Reader.swift Sources/Speech.swift Sources/Store.swift Sources/Ollama.swift Sources/ModelManager.swift Sources/ModelStorage.swift Sources/PartialResult.swift Sources/Study.swift Sources/StudyView.swift Sources/StudyTheme.swift Sources/RemoteAPI.swift -o "$bundle/MacOS/Margin"
 codesign -f -s - "$stage/Margin.app"
 codesign --verify --deep --strict "$stage/Margin.app"
 if [ -e "$target" ]; then mv "$target" "$stage/previous.app"; fi

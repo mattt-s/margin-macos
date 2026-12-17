@@ -207,7 +207,7 @@ struct Popup: View {
                 ).font(.caption).foregroundColor(.secondary)
               }
             } else if m.busy {
-              Text("Asking Ollama…")
+              Text(m.prefs.remote == true ? "Asking the model…" : "Asking Ollama…")
             }
             ForEach(m.turns) { turn in
               Divider()
@@ -378,6 +378,10 @@ struct SettingsView: View {
           resourceRow(m.t("Built-in Ollama", "内置 Ollama"), engine.memoryBytes,
                       engine.active, engine.releaseAt, tick.date)
         }
+      } else if m.prefs.remote == true {
+        Text(m.t("Remote API models run on the provider's servers and use no memory on this Mac.",
+                 "远程 API 模型运行在服务商的服务器上，不占用本机内存。"))
+          .font(.caption).foregroundStyle(.secondary)
       } else {
         Text(m.t("External Ollama receives this duration with the next request and manages release itself.",
                  "下次请求会将此时长发送给外部 Ollama，由外部服务自行释放模型。"))

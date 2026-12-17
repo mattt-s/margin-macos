@@ -294,13 +294,21 @@ extension Reader {
     }
   }
 
-  func switchEngine(_ builtIn: Bool) {
+  enum EngineKind: Hashable { case builtIn, ollama, remote }
+
+  var engineKind: EngineKind {
+    prefs.remote == true ? .remote : prefs.builtIn == true ? .builtIn : .ollama
+  }
+
+  func switchEngine(_ builtIn: Bool) { switchEngine(builtIn ? .builtIn : .ollama) }
+
+  func switchEngine(_ kind: EngineKind) {
     guard !managingModels else { return }
     var next = prefs
-    if prefs.builtIn == true { next.internalModel = next.model }
-    else { next.externalModel = next.model }
-    next.model = (builtIn ? next.internalModel : next.externalModel) ?? ""
-    next.builtIn = builtIn
+    next.storeCurrentModel()
+    next.remote = kind == .remote
+    next.builtIn = kind == .builtIn
+    next.restoreModel()
     prefs = next
     models = []
     connection = ""
@@ -308,8 +316,23 @@ extension Reader {
     Task { await refreshModels() }
   }
 
+  /// Switches between hosted providers, keeping each provider's model.
+  func switchProvider(_ id: String) {
+    guard prefs.remoteProviderId != id || prefs.remote != true else { return }
+    var next = prefs
+    next.storeCurrentModel()
+    next.remoteProviderId = id
+    next.restoreModel()
+    prefs = next
+    models = []
+    connection = ""
+    modelError = ""
+  }
+
   func applyModels(_ list: [ModelChoice]) {
     models = list
+    // Hosted lists are long and may omit usable models, so keep a typed choice.
+    if prefs.remote == true { return }
     if !list.contains(where: { $0.name == prefs.model }) {
       prefs.model = list.first(where: { $0.name == "qwen3.5:4b" })?.name
         ?? list.first(where: { $0.name.hasPrefix("qwen3.5:") })?.name ?? ""
@@ -355,24 +378,34 @@ struct ModelSettings: View {
   @ObservedObject var m: Reader
   @State private var address = ""
   @State private var pending: String?
+  @State private var apiBase = ""
+  @State private var apiKey = ""
+  @State private var savedKey: String?
+  @State private var typedModel = ""
   private var internalMode: Bool { m.prefs.builtIn == true }
+  private var remoteMode: Bool { m.prefs.remote == true }
   private var managing: Bool { m.managingModels }
   private var memory: Int { Int(ProcessInfo.processInfo.physicalMemory / 1_073_741_824) }
   private func bytes(_ n: Int64) -> String { ByteCountFormatter.string(fromByteCount: n, countStyle: .file) }
 
   var body: some View {
     Section {
-      if #available(macOS 14, *) {
-        Picker(m.t("Engine", "引擎"), selection: Binding(get: { internalMode }, set: m.switchEngine)) {
-          Text(m.t("Built-in", "内置")).tag(true)
-          Text(m.t("External Ollama", "外部 Ollama")).tag(false)
-        }.pickerStyle(.segmented).disabled(managing)
-      } else {
+      Picker(m.t("Engine", "引擎"), selection: Binding(get: { m.engineKind }, set: { kind in
+        m.switchEngine(kind)
+        loadRemote()
+      })) {
+        if #available(macOS 14, *) { Text(m.t("Built-in", "内置")).tag(Reader.EngineKind.builtIn) }
+        Text(m.t("External Ollama", "外部 Ollama")).tag(Reader.EngineKind.ollama)
+        Text(m.t("Remote API", "远程 API")).tag(Reader.EngineKind.remote)
+      }.pickerStyle(.segmented).disabled(managing)
+      if #unavailable(macOS 14) {
         Text(m.t("Built-in models require macOS 14 or later.", "使用内置模型需要 macOS 14 或更高版本。"))
       }
       if internalMode {
         let gpu = MTLCreateSystemDefaultDevice()?.name ?? "Apple Silicon"
         Text(m.t("This Mac", "本机") + " · " + gpu + " · \(memory) GB")
+      } else if remoteMode {
+        remoteFields
       } else {
         Text(m.t("Use your local Ollama models directly. The built-in engine stays off.",
                  "直接使用本机 Ollama 的模型，无需重复下载，内置引擎保持关闭。"))
@@ -382,17 +415,34 @@ struct ModelSettings: View {
       HStack {
         Text(m.connection).foregroundStyle(.secondary)
         Spacer()
-        Button(internalMode ? m.t("Refresh", "刷新") : m.t("Connect and refresh", "连接并刷新"), action: connect)
+        Button(internalMode ? m.t("Refresh", "刷新")
+               : remoteMode ? m.t("Save and load models", "保存并获取模型")
+               : m.t("Connect and refresh", "连接并刷新"), action: connect)
           .disabled(managing)
       }
       if !m.modelError.isEmpty { Text(m.modelError).foregroundStyle(.red).textSelection(.enabled) }
     }.task {
       address = m.prefs.ollamaUrl
-      await m.refreshModels()
+      loadRemote()
+      if !remoteMode || savedKey != nil { await m.refreshModels() }
     }
     Section(m.t("Available models", "可用模型")) {
+      if remoteMode {
+        HStack {
+          TextField(m.t("Model name, e.g. gpt-5-mini", "模型名称，例如 qwen-plus"), text: $typedModel)
+            .onSubmit(useTyped)
+          Button(m.t("Use", "使用"), action: useTyped)
+            .disabled(typedModel.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+        if !m.prefs.model.isEmpty, !m.models.contains(where: { $0.name == m.prefs.model }) {
+          Label(m.t("Selected: ", "当前使用：") + m.prefs.model, systemImage: "checkmark")
+            .foregroundStyle(Color.accentColor)
+        }
+      }
       if m.models.isEmpty {
-        Text(m.t("No models available", "暂无可用模型")).foregroundStyle(.secondary)
+        Text(remoteMode ? m.t("No model list yet. Load models or type a model name above.",
+                              "暂无模型列表。可点「保存并获取模型」，或在上方直接输入模型名称。")
+             : m.t("No models available", "暂无可用模型")).foregroundStyle(.secondary)
       }
       ForEach(m.models) { model in
         HStack {
@@ -426,7 +476,74 @@ struct ModelSettings: View {
     if internalMode { ModelStorageSettings(m: m); catalog }
   }
 
+  @ViewBuilder private var remoteFields: some View {
+    Picker(m.t("Provider", "服务商"), selection: Binding(get: { m.prefs.remoteProvider.id }, set: { id in
+      m.switchProvider(id)
+      loadRemote()
+    })) {
+      ForEach(RemoteProvider.all) { Text(m.t($0.en, $0.zh)).tag($0.id) }
+    }.disabled(managing)
+    Text(m.prefs.remoteProvider.anthropic
+         ? m.t("Anthropic Messages API (/messages)", "Anthropic Messages 接口（/messages）")
+         : m.t("OpenAI-compatible Chat Completions (/chat/completions)",
+               "OpenAI 兼容 Chat Completions 接口（/chat/completions）"))
+      .font(.caption).foregroundStyle(.secondary)
+    TextField(m.t("Base URL", "接口地址（Base URL）"), text: $apiBase,
+              prompt: Text("https://api.example.com/v1")).onSubmit(connect)
+    SecureField("API Key", text: $apiKey,
+                prompt: Text(savedKey.map { m.t("Saved · ends in ", "已保存 · 末尾 ") + String($0.suffix(4)) }
+                             ?? m.t("Paste your API key", "粘贴 API Key"))).onSubmit(connect)
+    if savedKey != nil {
+      HStack {
+        Spacer()
+        Button(m.t("Remove saved key", "删除已保存的 Key"), role: .destructive) {
+          if let base = try? RemoteAPI.address(apiBase) { APIKeychain.delete(base) }
+          savedKey = nil
+          m.models = []
+          m.connection = ""
+        }
+      }
+    }
+    Text(m.t("Selected text and questions are sent to this provider. The key is stored in your Keychain and only sent to this address.",
+             "解析的文本和追问会发送给该服务商。API Key 保存在系统钥匙串中，只发送到这个地址。"))
+      .font(.caption).foregroundStyle(.secondary)
+  }
+
+  private func loadRemote() {
+    apiBase = m.prefs.remoteBase
+    apiKey = ""
+    typedModel = ""
+    savedKey = (try? RemoteAPI.address(apiBase)).flatMap(APIKeychain.read)
+  }
+
+  private func useTyped() {
+    let name = typedModel.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !name.isEmpty else { return }
+    m.prefs.model = name
+    typedModel = ""
+  }
+
   private func connect() {
+    if remoteMode {
+      do {
+        let base = try RemoteAPI.address(apiBase)
+        let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !key.isEmpty {
+          try APIKeychain.save(key, for: base)
+          apiKey = ""
+        }
+        m.prefs.remoteBase = base
+        apiBase = base
+        savedKey = APIKeychain.read(base)
+        guard savedKey != nil else {
+          throw MarginError(m.t("Enter an API key.", "请填写 API Key。"))
+        }
+        m.modelError = ""
+        m.connection = ""
+        Task { await m.refreshModels() }
+      } catch { m.modelError = error.localizedDescription }
+      return
+    }
     do {
       if !internalMode {
         m.prefs.ollamaUrl = try Ollama.address(address)

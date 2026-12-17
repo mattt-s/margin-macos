@@ -8,9 +8,11 @@
 
 ## 讲解与设置
 
-[Reader](Sources/Reader.swift) 管理一次讲解及其追问。关闭或重新打开会取消旧任务，请求标识阻止迟到的回调覆盖新内容。只把输入的文本发给本机 Ollama。单词规范化后复用缓存；短语和句子重新分析。追问附带原文、完整讲解和最近三轮成功对话。
+[Reader](Sources/Reader.swift) 管理一次讲解及其追问。关闭或重新打开会取消旧任务，请求标识阻止迟到的回调覆盖新内容。只把输入的文本发给所选模型服务：本机 Ollama，或用户在设置中配置的远程 API。单词规范化后复用缓存；短语和句子重新分析。追问附带原文、完整讲解和最近三轮成功对话。
 
 [Ollama.swift](Sources/Ollama.swift) 使用 URLSession，只允许本机 HTTP 和固定接口，拒绝重定向。模型能力和 thinking 取值来自 /api/show。聊天按 NDJSON 读取；[PartialResult.swift](Sources/PartialResult.swift) 从 JSON 前缀提取可展示的字段。最终结果按模式、必要字段、例句数量等单独校验。结构通过不能保证内容质量。Reader 初始化时用旧版 speechIdleMinutes 补齐缺失的 ollamaIdleMinutes，之后分别更新两个引擎的截止时间。外部聊天按 Ollama 空闲设置传 keep_alive。内置聊天传 -1，由 BuiltinEngine.usingEngine 对进行中的请求计数，最后一个推理完成后独立计时。缓存命中不延长驻留。下载等操作占用服务期间暂缓退出，设置变化、唤醒时复查截止时间。内置服务和 Kokoro helper 分别使用 proc_pid_rusage 统计进程及子进程物理内存，「模型加载管理」每秒刷新，不预加载模型。
+
+[RemoteAPI.swift](Sources/RemoteAPI.swift) 实现远程 API。Ollama.performChat 生成与本机相同的提示词，远程模式跳过 /api/show，改由 RemoteAPI 按 OpenAI Chat Completions（Bearer）或 Anthropic Messages（x-api-key、anthropic-version）发送并读取 SSE。需要 JSON 时 OpenAI 兼容接口附带 `response_format: json_object`，所有协议都在提示词中给出 Schema，返回后截取首尾花括号之间的对象，预览从第一个花括号开始，最终仍由原有校验把关。服务拒绝 temperature 或 JSON 模式（HTTP 400）时去掉这两项重试一次。api.openai.com 使用 max_completion_tokens，其他服务使用 max_tokens。连续同角色消息会合并，满足 Anthropic 的交替要求。地址只接受 HTTPS，或指向本机的 HTTP，拒绝重定向、凭据、查询和片段。API Key 存在登录钥匙串，service 为 Bundle ID 加 `.remote-api`，account 为规范化后的接口地址，因此 Key 只会发给保存时的地址，集成测试的独立 Bundle ID 也不会读到真实 Key。Preferences 新增的远程字段均为可选值，旧偏好可以照常解码；remoteBases 和 remoteModels 按服务商记住地址和模型。缓存来源标识为 `remote:协议:地址`。用 `MARGIN_TEST=remote-api sh Tests/Integration/run.sh` 对模拟的两种协议验证列表、流式解析、错误提示、钥匙串和引擎切换。
 
 [ModelManager.swift](Sources/ModelManager.swift) 管理模型选择和内置服务。旧偏好缺少 builtIn 时先查外部 /api/tags，保留已有连接。内置模式按需启动随包的 ollama serve，使用独立 HOME、OLLAMA_MODELS 和动态回环端口，关闭云推理，限制并行和已加载模型数为 1。列表刷新只读取标签。切换到外部或退出时只终止自己启动的子进程。内置缓存键使用稳定的模型来源标识，外部继续使用原地址。
 

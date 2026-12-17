@@ -5,7 +5,7 @@
 | 改动 | 入口与回归检查 |
 |---|---|
 | 窗口、菜单、全局快捷键 | Sources/AppDelegate.swift 和 Sources/Views.swift。核对全屏 Brave、备忘录、焦点恢复、输入法、Esc、窗外关闭、固定上边界和可选择的结果文本。 |
-| 讲解与设置 | Sources/Reader.swift、Sources/Ollama.swift、Sources/PartialResult.swift 和 Schema。检查 word、sentence、follow-up、取消、输入上限和最终结构校验。保持本机 HTTP 限制。设置新增文案覆盖中英文。 |
+| 讲解与设置 | Sources/Reader.swift、Sources/Ollama.swift、Sources/PartialResult.swift 和 Schema。检查 word、sentence、follow-up、取消、输入上限和最终结构校验。Ollama 保持本机 HTTP 限制；远程 API（Sources/RemoteAPI.swift）只允许 HTTPS 或本机 HTTP，API Key 只存钥匙串。设置新增文案覆盖中英文。 |
 | 缓存 | Sources/Store.swift。保留两类缓存独立的 epoch、清理与容量限制。 |
 | 语音 | SpeechHelper 与 Sources/Speech.swift。验证美英音、货币、三档语速、缓存命中、停止和空闲释放。检查主程序与 helper 的合计物理内存；设置不能预加载模型。 |
 | 构建与资源 | `build.sh` 和 `scripts/prepare-*.sh`。正式产物为 `Margin.app`，Bundle ID 为 `local.margin.App`。固定依赖与校验值，保留许可证，打包后核对嵌套签名和部署目标。 |

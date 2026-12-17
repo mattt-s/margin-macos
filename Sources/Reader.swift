@@ -203,8 +203,15 @@ import SwiftUI
   func refreshModels() async {
     let p = prefs
     do {
-      let address = try await client.endpoint(p)
-      let list = try await client.models(address)
+      let list: [ModelChoice]
+      if p.remote == true {
+        let base = try RemoteAPI.address(p.remoteBase)
+        list = try await client.remote.models(
+          base: base, key: APIKeychain.read(base) ?? "", anthropic: p.remoteProvider.anthropic)
+      } else {
+        let address = try await client.endpoint(p)
+        list = try await client.models(address)
+      }
       guard !Task.isCancelled, p.modelSource == prefs.modelSource else { return }
       applyModels(list)
       if p.builtIn == true { await updateModelSize() }
