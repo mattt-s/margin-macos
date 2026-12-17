@@ -335,7 +335,92 @@ final class InputPanel: NSPanel {
     if let recorder { NSEvent.removeMonitor(recorder) }
     recorder = nil
   }
+  /// Our windows that are full screen. Margin lives in the menu bar as an accessory app, which has no
+  /// menu bar of its own, so full screen would never reveal the menu bar and title bar at the top edge.
+  /// While a window is full screen Margin becomes a regular app with a main menu, like other apps.
+  private var fullScreenWindows = Set<ObjectIdentifier>()
+
+  func windowWillEnterFullScreen(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow else { return }
+    fullScreenWindows.insert(ObjectIdentifier(window))
+    updateFullScreenPresence()
+  }
+
+  func windowDidExitFullScreen(_ notification: Notification) {
+    guard let window = notification.object as? NSWindow else { return }
+    fullScreenWindows.remove(ObjectIdentifier(window))
+    updateFullScreenPresence()
+  }
+
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    fullScreenWindows.remove(ObjectIdentifier(window))
+    updateFullScreenPresence()
+  }
+
+  private func updateFullScreenPresence() {
+    if fullScreenWindows.isEmpty {
+      guard NSApp.activationPolicy() != .accessory else { return }
+      NSApp.mainMenu = NSMenu()
+      NSApp.setActivationPolicy(.accessory)
+      if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain && $0 !== panel }) {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+      }
+    } else {
+      NSApp.mainMenu = makeMainMenu()
+      if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+    }
+  }
+
+  private func makeMainMenu() -> NSMenu {
+    let t = model.t
+    func item(_ title: String, _ action: Selector?, _ key: String = "",
+              _ modifiers: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+      let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+      item.keyEquivalentModifierMask = modifiers
+      item.target = target
+      return item
+    }
+    func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+      let menu = NSMenu(title: title)
+      items.forEach(menu.addItem)
+      let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+      item.submenu = menu
+      return item
+    }
+    let main = NSMenu()
+    main.addItem(submenu("Margin", [
+      item(t("Settings…", "设置…"), #selector(showSettings), ",", target: self),
+      item(t("Daily study…", "每日学习…"), #selector(showStudy), target: self),
+      .separator(),
+      item(t("Hide Margin", "隐藏 Margin"), #selector(NSApplication.hide(_:)), "h"),
+      item(t("Hide Others", "隐藏其他"), #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+      item(t("Show All", "全部显示"), #selector(NSApplication.unhideAllApplications(_:))),
+      .separator(),
+      item(t("Quit Margin", "退出 Margin"), #selector(NSApplication.terminate(_:)), "q"),
+    ]))
+    main.addItem(submenu(t("Edit", "编辑"), [
+      item(t("Undo", "撤销"), Selector(("undo:")), "z"),
+      item(t("Redo", "重做"), Selector(("redo:")), "z", [.command, .shift]),
+      .separator(),
+      item(t("Cut", "剪切"), #selector(NSText.cut(_:)), "x"),
+      item(t("Copy", "拷贝"), #selector(NSText.copy(_:)), "c"),
+      item(t("Paste", "粘贴"), #selector(NSText.paste(_:)), "v"),
+      item(t("Select All", "全选"), #selector(NSText.selectAll(_:)), "a"),
+    ]))
+    let window = submenu(t("Window", "窗口"), [
+      item(t("Minimize", "最小化"), #selector(NSWindow.performMiniaturize(_:)), "m"),
+      item(t("Exit Full Screen", "退出全屏"), #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+    ])
+    main.addItem(window)
+    NSApp.windowsMenu = window.submenu
+    return main
+  }
+
   func windowWillClose(_ notification: Notification) {
+    if let window = notification.object as? NSWindow, fullScreenWindows.remove(ObjectIdentifier(window)) != nil {
+      DispatchQueue.main.async { [weak self] in self?.updateFullScreenPresence() }
+    }
     if notification.object as? NSWindow === studyWindow { study.cancel() }
     if notification.object as? NSWindow === preferences {
       model.speech.stop()

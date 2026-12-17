@@ -1062,6 +1062,9 @@ struct VocabularyTable: NSViewRepresentable {
     private var hosts: [UUID: NSHostingView<AnyView>] = [:]
     /// Heights for the props and width they were measured at. Live rows report changes such as editing.
     private var heights: [UUID: (props: Props, width: CGFloat, height: CGFloat)] = [:]
+    /// Heights reported by hosted rows. They include row-local state, such as an open editor, which a
+    /// fresh measurement cannot see, so they win over `heights` once a row has been shown.
+    private var live: [UUID: CGFloat] = [:]
     private var sizer: NSHostingController<AnyView>?
     private var order: StudyView.VocabularyOrder
     private var handledAdded: UUID?
@@ -1108,9 +1111,9 @@ struct VocabularyTable: NSViewRepresentable {
     }
 
     private func reported(_ id: UUID, _ height: CGFloat) {
-      guard let p = props[id], height > 0 else { return }
-      if let known = heights[id], known.props == p, known.width == width, abs(known.height - height) < 0.5 { return }
-      heights[id] = (p, width, height)
+      guard props[id] != nil, height > 0 else { return }
+      if let known = live[id], abs(known - height) < 0.5 { return }
+      live[id] = height
       // The row is mid-layout; let the table resize it on the next turn.
       DispatchQueue.main.async { [weak self] in
         guard let self, let table = self.table, let index = self.rows.firstIndex(where: { $0.id == id }) else { return }
@@ -1149,6 +1152,7 @@ struct VocabularyTable: NSViewRepresentable {
         hosts[id] = nil
         props[id] = nil
         heights[id] = nil
+        live[id] = nil
       }
       var changed = IndexSet()
       for (index, row) in rows.enumerated() {
@@ -1206,8 +1210,10 @@ struct VocabularyTable: NSViewRepresentable {
     func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
     func tableView(_ tableView: NSTableView, heightOfRow index: Int) -> CGFloat {
-      guard rows.indices.contains(index), let known = heights[rows[index].id] else { return 48 }
-      return known.height
+      guard rows.indices.contains(index) else { return 48 }
+      let id = rows[index].id
+      if hosts[id] != nil, let height = live[id] { return height }
+      return heights[id]?.height ?? 48
     }
 
     private func host(for row: StudyEntry) -> NSHostingView<AnyView> {

@@ -732,6 +732,15 @@ func footprint(_ pid: Int32) -> UInt64 {
       green.performClick(nil)
       try await waitFor({ completed.done && window.styleMask.contains(.fullScreen) == entering }, seconds: 8)
       print(window.title, name.rawValue, window.frame)
+      // Full screen reveals the menu bar and title bar at the top edge only for a regular app with a menu.
+      if entering {
+        guard NSApp.activationPolicy() == .regular, let menu = NSApp.mainMenu,
+              menu.items.first?.submenu?.items.contains(where: { $0.keyEquivalent == "," }) == true
+        else { throw MarginError("Full screen has no menu bar") }
+      } else {
+        try await waitFor({ NSApp.activationPolicy() == .accessory && NSApp.mainMenu?.items.isEmpty != false },
+                          seconds: 2)
+      }
     }
     guard window.frame.size == original.size else { throw MarginError("Original size not restored") }
     window.close()
@@ -740,6 +749,54 @@ func footprint(_ pid: Int32) -> UInt64 {
 
 private final class FullScreenTransition: @unchecked Sendable {
   var done = false
+}
+
+/// An editor opened in a row must keep its buttons inside the row after the window widens, as on
+/// entering full screen. Fresh measurements cannot see the open editor, so the row's own height must win.
+@MainActor func checkVocabularyEditResize(_ model: Reader, _ dir: URL) async throws {
+  let folder = dir.appendingPathComponent("edit-resize")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  model.useFolder(folder)
+  let book = StudyBook(reader: model)
+  book.today()
+  book.edit { $0.entries = ["mechanism", "foster real discussion", "alcohol", "how time flies"].map { StudyEntry(term: $0) } }
+  let window = StudyWindow(contentRect: NSRect(x: 80, y: 80, width: 900, height: 640),
+                           styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+  defer { window.orderOut(nil) }
+  func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+  let host = NSHostingView(rootView: StudyView(book: book, reader: model, speech: model.speech, showStorage: {}))
+  window.contentView = host
+  window.makeKeyAndOrderFront(nil)
+  NSApp.activate(ignoringOtherApps: true)
+  try await waitFor({ window.isKeyWindow }, seconds: 5)
+  try await Task.sleep(nanoseconds: 600_000_000)
+  guard let table = descendants(host).compactMap({ $0 as? NSTableView }).first(where: { $0.numberOfRows == 4 })
+  else { throw MarginError("Missing vocabulary table") }
+  // Newest first: "alcohol" is the second row.
+  let index = 1
+  let closed = table.rect(ofRow: index).height
+  let rect = table.rect(ofRow: index)
+  let location = table.convert(NSPoint(x: rect.minX + 62, y: rect.midY), to: nil)
+  for n in 1...2 {
+    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+      NSApp.postEvent(NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, eventNumber: n, clickCount: n, pressure: 1)!, atStart: false)
+    }
+  }
+  try await waitFor({ window.firstResponder is LookupInput.Editor }, seconds: 4)
+  try await waitFor({ table.rect(ofRow: index).height > closed + 20 }, seconds: 2)
+  let editing = table.rect(ofRow: index).height
+  print("Row height closed", closed, "editing", editing)
+  for width in [1500.0, 1100.0, 1700.0] {
+    window.setFrame(NSRect(x: 0, y: 0, width: width, height: 800), display: true)
+    try await Task.sleep(nanoseconds: 600_000_000)
+    let now = table.rect(ofRow: index).height
+    print("Width", width, "row height", now)
+    guard abs(now - editing) < 1 else { throw MarginError("Editing row resized to \(now), expected \(editing)") }
+  }
+  window.makeFirstResponder(nil)
+  print("Editing row kept its height across window resizes")
 }
 
 @MainActor func checkVocabularyScroll(_ model: Reader, _ dir: URL) async throws {
@@ -1602,6 +1659,9 @@ private final class FullScreenTransition: @unchecked Sendable {
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "vocabulary-scroll" {
     return try await checkVocabularyScroll(model, dir)
+  }
+  if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "vocabulary-edit-resize" {
+    return try await checkVocabularyEditResize(model, dir)
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "vocabulary-perf" {
     return try await checkVocabularyPerformance(model, dir)
