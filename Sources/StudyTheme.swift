@@ -90,21 +90,25 @@ struct StudyDayRow: View {
   @State private var hover = false
 
   var body: some View {
-    HStack {
+    // The padding and height live inside each button so the whole highlighted card is clickable.
+    HStack(spacing: 0) {
       Button(action: open) {
         HStack(spacing: 12) {
           Image(systemName: "calendar")
           Text(date).fontWeight(selected ? .semibold : .regular)
           Spacer(minLength: 0)
           if !hover { Text(weekday).font(.system(size: 12)) }
-        }.contentShape(Rectangle())
+        }.padding(.leading, 12).padding(.trailing, hover ? 8 : 12)
+          .frame(maxHeight: .infinity).contentShape(Rectangle())
       }
       if hover {
-        Button(role: .destructive, action: remove) { Image(systemName: "trash") }.help(removeTitle)
+        Button(role: .destructive, action: remove) {
+          Image(systemName: "trash").padding(.trailing, 12).frame(maxHeight: .infinity).contentShape(Rectangle())
+        }.help(removeTitle)
       }
     }.buttonStyle(.plain).font(.system(size: 14))
       .foregroundStyle(selected ? Color.studyBlue : .studyInk)
-      .padding(.horizontal, 12).frame(height: 36)
+      .frame(height: 36)
       .background(selected ? Color.studyBlue.opacity(0.12) : hover ? Color.studyPaper.opacity(0.6) : .clear,
                   in: RoundedRectangle(cornerRadius: 10))
       .onHover { hover = $0 }
