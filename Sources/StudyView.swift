@@ -439,7 +439,9 @@ struct StudyView: View {
   @State private var term = ""
   @State private var addedEntryID: UUID?
   @State private var analysisTarget: CGRect?
-  @State private var viewportHeight: CGFloat = 0
+  /// Width of the term column in the vocabulary list, remembered across launches.
+  @AppStorage("vocabularyTermWidth") private var termWidth = 182.0
+  @State private var dragTermWidth: Double?
   @State private var calendarVisible = false
   @State private var searchCalendar = false
   @State private var dateQuery = ""
@@ -863,8 +865,9 @@ struct StudyView: View {
           .buttonStyle(StudyButton(primary: true))
         generateButton(day)
       }.controlSize(.large).disabled(book.busy)
+      let shownWidth = CGFloat(dragTermWidth ?? termWidth)
       HStack {
-        Text(t("Vocabulary", "单词 / 词组")).frame(width: 182, alignment: .leading)
+        Text(t("Vocabulary", "单词 / 词组")).frame(width: shownWidth, alignment: .leading)
         Text(t("Examples", "例句")).help(t("Click to analyze", "点击分析"))
         Spacer()
         Picker(t("Order added", "添加顺序"), selection: $vocabularyOrder) {
@@ -872,41 +875,45 @@ struct StudyView: View {
           Text(t("Oldest first", "最早添加在前")).tag(VocabularyOrder.oldest)
         }.pickerStyle(.menu).labelsHidden().fixedSize()
       }.font(.system(size: 12, weight: .medium)).foregroundStyle(Color.studyMuted).padding(.horizontal, 12)
-      let rows = vocabularyOrder.rows(day)
-      let chinese = reader.prefs.uiLanguage == "zh-CN"
-      ScrollViewReader { proxy in
-        ScrollView {
-          LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(rows) { row in
-              VocabularyRowContent(book: book, reader: reader, row: row,
-                                   selected: VocabularyRowContent.isSelected(row, book.selection),
-                                   playing: VocabularyRowContent.playing(row, speech), chinese: chinese,
-                                   remove: { removing = row }, onAnalyze: { analysisTarget = $0 })
-                .equatable()
-                .overlay(alignment: .bottom) { Color.studyLine.opacity(0.62).frame(height: 0.6).padding(.horizontal, 12) }
-            }
-          }
-          .coordinateSpace(name: "vocabularyContent")
-          .background(VocabularyViewport(target: analysisTarget, height: viewportHeight))
-        }
+        .overlay(alignment: .leading) { columnHandle(shownWidth) }
+      VocabularyTable(book: book, reader: reader, speech: speech, rows: vocabularyOrder.rows(day),
+                      order: vocabularyOrder, added: addedEntryID, target: analysisTarget,
+                      disabled: book.busy && book.selection.isEmpty, termWidth: CGFloat(termWidth),
+                      remove: { removing = $0 }, onAnalyze: { analysisTarget = $0 })
         .onChange(of: book.selection) { value in
           if value.isEmpty { analysisTarget = nil }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
-        .onChange(of: vocabularyOrder) { _ in
-          if let first = rows.first { proxy.scrollTo(first.id, anchor: .top) }
-        }
-        .onChange(of: addedEntryID) { id in
-          guard let id else { return }
-          // Wait for the lazy stack to finish preserving the previous visible row.
-          DispatchQueue.main.async {
-            guard addedEntryID == id, book.day?.date == day.date else { return }
-            proxy.scrollTo(id, anchor: vocabularyOrder == .newest ? .top : .bottom)
+        .id(day.date)
+        .background(.background, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .topLeading) {
+          // Preview the new boundary while dragging. Rows re-wrap once, when the drag ends.
+          if dragTermWidth != nil {
+            Color.studyBlue.opacity(0.55).frame(width: 1.5).padding(.vertical, 4)
+              .offset(x: Self.termColumnInset + shownWidth + 4).allowsHitTesting(false)
           }
         }
-        .id(day.date)
-      }.background(.background, in: RoundedRectangle(cornerRadius: 10))
     }
+  }
+
+  /// Leading padding of a row before the term column.
+  static let termColumnInset: CGFloat = 12
+  static let termWidthRange: ClosedRange<Double> = 120...460
+
+  /// A drag handle between the term and example headers. Double-click restores the default width.
+  private func columnHandle(_ shown: CGFloat) -> some View {
+    Capsule().fill(dragTermWidth == nil ? Color.studyLine : Color.studyBlue).frame(width: 2, height: 14)
+      .frame(width: 12, height: 24).contentShape(Rectangle())
+      .offset(x: Self.termColumnInset + shown - 2)
+      .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+      .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+        let width = termWidth + value.translation.width
+        dragTermWidth = min(max(width, Self.termWidthRange.lowerBound), Self.termWidthRange.upperBound)
+      }.onEnded { _ in
+        if let dragTermWidth { termWidth = dragTermWidth.rounded() }
+        dragTermWidth = nil
+      })
+      .simultaneousGesture(TapGesture(count: 2).onEnded { termWidth = 182 })
+      .help(t("Drag to resize the word column. Double-click to reset.", "拖动调整单词列宽度，双击恢复默认"))
   }
 
   private func reading(_ day: StudyDay, _ passage: Passage) -> some View {
@@ -1014,28 +1021,252 @@ struct StudyView: View {
   }
 }
 
-// Keep the clicked text's bounds even when the shrinking viewport evicts its lazy row.
-private struct VocabularyViewport: NSViewRepresentable {
+/// The vocabulary list as an AppKit table. The table scrolls its cached row views directly,
+/// so the window's SwiftUI layout, hover and tracking work do not run on every scrolled frame.
+/// Each row stays a SwiftUI `VocabularyRowContent` in its own small hosting view.
+struct VocabularyTable: NSViewRepresentable {
+  let book: StudyBook
+  let reader: Reader
+  let speech: Speech
+  let rows: [StudyEntry]
+  let order: StudyView.VocabularyOrder
+  /// The entry the user just added; the table scrolls to it once.
+  let added: UUID?
+  /// The clicked text in table coordinates. Kept visible when the discussion pane shrinks the list.
   let target: CGRect?
-  let height: CGFloat
+  let disabled: Bool
+  var termWidth: CGFloat = 182
+  let remove: (StudyEntry) -> Void
+  let onAnalyze: (CGRect?) -> Void
 
-  final class Marker: NSView {
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    var target: CGRect?
-    var height: CGFloat = 0
+  final class Table: NSTableView {
+    // Rows handle their own clicks and editing. The table itself never takes focus or selects.
+    override var acceptsFirstResponder: Bool { false }
+    override func validateProposedFirstResponder(_ responder: NSResponder, for event: NSEvent?) -> Bool { true }
   }
 
-  func makeNSView(context: Context) -> Marker { Marker() }
-  func updateNSView(_ view: Marker, context: Context) {
-    guard view.target != target || view.height != height else { return }
-    view.target = target
-    view.height = height
-    guard let target else { return }
-    DispatchQueue.main.async { [weak view] in
-      guard let view, view.target == target, view.height == height else { return }
-      view.scrollToVisible(target.insetBy(dx: 0, dy: -5))
+  struct Props: Equatable {
+    var row: StudyEntry
+    var selected: Bool
+    var playing: String?
+    var chinese: Bool
+    var disabled: Bool
+    var termWidth: CGFloat
+  }
+
+  @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+    var parent: VocabularyTable
+    weak var table: NSTableView?
+    private var rows: [StudyEntry] = []
+    private var props: [UUID: Props] = [:]
+    private var hosts: [UUID: NSHostingView<AnyView>] = [:]
+    /// Heights for the props and width they were measured at. Live rows report changes such as editing.
+    private var heights: [UUID: (props: Props, width: CGFloat, height: CGFloat)] = [:]
+    private var sizer: NSHostingController<AnyView>?
+    private var order: StudyView.VocabularyOrder
+    private var handledAdded: UUID?
+    private var target: CGRect?
+    private var width: CGFloat = 0
+
+    init(_ parent: VocabularyTable) {
+      self.parent = parent
+      order = parent.order
+      handledAdded = parent.added
     }
+
+    private func props(for row: StudyEntry) -> Props {
+      Props(row: row, selected: VocabularyRowContent.isSelected(row, parent.book.selection),
+            playing: VocabularyRowContent.playing(row, parent.speech),
+            chinese: parent.reader.prefs.uiLanguage == "zh-CN", disabled: parent.disabled,
+            termWidth: parent.termWidth)
+    }
+
+    private func content(_ p: Props, live: Bool) -> AnyView {
+      let id = p.row.id
+      let row = VocabularyRowContent(book: parent.book, reader: parent.reader, row: p.row,
+        selected: p.selected, playing: p.playing, chinese: p.chinese, termWidth: p.termWidth,
+        remove: { [weak self] in self?.parent.remove(p.row) },
+        onAnalyze: { [weak self] frame in self?.analyze(id, frame) })
+        .equatable()
+        .overlay(alignment: .bottom) { Color.studyLine.opacity(0.62).frame(height: 0.6).padding(.horizontal, 12) }
+        .coordinateSpace(name: "vocabularyContent")
+        .disabled(p.disabled)
+        .fixedSize(horizontal: false, vertical: true)
+      guard live else { return AnyView(row) }
+      return AnyView(row
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [weak self] in self?.reported(id, $0) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top))
+    }
+
+    private func analyze(_ id: UUID, _ frame: CGRect?) {
+      guard let frame, let table, let index = rows.firstIndex(where: { $0.id == id }) else {
+        parent.onAnalyze(nil)
+        return
+      }
+      let rect = table.rect(ofRow: index)
+      parent.onAnalyze(frame.offsetBy(dx: rect.minX, dy: rect.minY))
+    }
+
+    private func reported(_ id: UUID, _ height: CGFloat) {
+      guard let p = props[id], height > 0 else { return }
+      if let known = heights[id], known.props == p, known.width == width, abs(known.height - height) < 0.5 { return }
+      heights[id] = (p, width, height)
+      // The row is mid-layout; let the table resize it on the next turn.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let table = self.table, let index = self.rows.firstIndex(where: { $0.id == id }) else { return }
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0
+          table.noteHeightOfRows(withIndexesChanged: IndexSet(integer: index))
+        }
+      }
+    }
+
+    private func measure(_ p: Props) -> CGFloat {
+      let view = content(p, live: false)
+      let sizer = self.sizer ?? NSHostingController(rootView: view)
+      self.sizer = sizer
+      sizer.rootView = view
+      return ceil(sizer.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    /// Measures rows outside table callbacks, which must not lay out other views.
+    private func measureMissing() {
+      guard width > 0 else { return }
+      for row in rows {
+        guard let p = props[row.id] else { continue }
+        if let known = heights[row.id], known.props == p, known.width == width { continue }
+        heights[row.id] = (p, width, max(1, measure(p)))
+      }
+    }
+
+    func update(_ parent: VocabularyTable) {
+      self.parent = parent
+      guard let table else { return }
+      let structural = parent.rows.map(\.id) != rows.map(\.id)
+      rows = parent.rows
+      let ids = Set(rows.map(\.id))
+      for id in hosts.keys where !ids.contains(id) {
+        hosts[id] = nil
+        props[id] = nil
+        heights[id] = nil
+      }
+      var changed = IndexSet()
+      for (index, row) in rows.enumerated() {
+        let p = props(for: row)
+        guard props[row.id] != p else { continue }
+        props[row.id] = p
+        hosts[row.id]?.rootView = content(p, live: true)
+        changed.insert(index)
+      }
+      measureMissing()
+      if structural { table.reloadData() }
+      else if !changed.isEmpty {
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0
+          table.noteHeightOfRows(withIndexesChanged: changed)
+        }
+      }
+      if parent.order != order {
+        order = parent.order
+        table.scrollRowToVisible(0)
+      }
+      if let added = parent.added, added != handledAdded {
+        handledAdded = added
+        if let index = rows.firstIndex(where: { $0.id == added }) { table.scrollRowToVisible(index) }
+      }
+      if parent.target != target {
+        target = parent.target
+        reveal()
+      }
+    }
+
+    /// Shows the clicked text after the discussion pane opens or the divider moves.
+    @objc func reveal() {
+      guard let target else { return }
+      DispatchQueue.main.async { [weak self] in
+        guard let self, self.target == target, let table = self.table else { return }
+        table.scrollToVisible(target.insetBy(dx: 0, dy: -5))
+      }
+    }
+
+    @objc func resized() {
+      guard let table, table.bounds.width != width else { return }
+      width = table.bounds.width
+      // Widths change wrapping. Remeasure on the next turn, outside the frame change.
+      DispatchQueue.main.async { [weak self] in
+        guard let self, let table = self.table, table.bounds.width == self.width else { return }
+        self.measureMissing()
+        NSAnimationContext.runAnimationGroup { context in
+          context.duration = 0
+          table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<self.rows.count))
+        }
+      }
+    }
+
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, heightOfRow index: Int) -> CGFloat {
+      guard rows.indices.contains(index), let known = heights[rows[index].id] else { return 48 }
+      return known.height
+    }
+
+    private func host(for row: StudyEntry) -> NSHostingView<AnyView> {
+      if let host = hosts[row.id] { return host }
+      let p = props[row.id] ?? props(for: row)
+      props[row.id] = p
+      let host = NSHostingView(rootView: content(p, live: true))
+      host.sizingOptions = []
+      hosts[row.id] = host
+      return host
+    }
+
+    func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row index: Int) -> NSView? {
+      guard rows.indices.contains(index) else { return nil }
+      return host(for: rows[index])
+    }
+
+    func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+  func makeNSView(context: Context) -> NSScrollView {
+    let scroll = NSScrollView()
+    scroll.hasVerticalScroller = true
+    scroll.autohidesScrollers = true
+    scroll.drawsBackground = false
+    let table = Table()
+    table.headerView = nil
+    table.style = .plain
+    table.backgroundColor = .clear
+    table.intercellSpacing = .zero
+    table.gridStyleMask = []
+    table.selectionHighlightStyle = .none
+    table.focusRingType = .none
+    table.allowsColumnReordering = false
+    table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
+    let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("entry"))
+    column.resizingMask = .autoresizingMask
+    table.addTableColumn(column)
+    let coordinator = context.coordinator
+    coordinator.table = table
+    table.dataSource = coordinator
+    table.delegate = coordinator
+    scroll.documentView = table
+    table.postsFrameChangedNotifications = true
+    scroll.postsFrameChangedNotifications = true
+    NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.resized),
+      name: NSView.frameDidChangeNotification, object: table)
+    NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.reveal),
+      name: NSView.frameDidChangeNotification, object: scroll)
+    coordinator.update(self)
+    return scroll
+  }
+
+  func updateNSView(_ scroll: NSScrollView, context: Context) { context.coordinator.update(self) }
+
+  static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+    NotificationCenter.default.removeObserver(coordinator)
   }
 }
 
@@ -1311,6 +1542,7 @@ struct VocabularyRowContent: View, Equatable {
   /// The term or example of this row whose audio is playing, if any.
   let playing: String?
   let chinese: Bool
+  var termWidth: CGFloat = 182
   let remove: () -> Void
   enum Field: Hashable { case term, example(Int) }
   var onAnalyze: (CGRect?) -> Void = { _ in }
@@ -1320,6 +1552,7 @@ struct VocabularyRowContent: View, Equatable {
 
   static func == (a: Self, b: Self) -> Bool {
     a.row == b.row && a.selected == b.selected && a.playing == b.playing && a.chinese == b.chinese
+      && a.termWidth == b.termWidth
       && a.book === b.book && a.reader === b.reader
   }
 
@@ -1426,7 +1659,7 @@ struct VocabularyRowContent: View, Equatable {
 
           }
         }
-      }.frame(width: 182, alignment: .leading)
+      }.frame(width: termWidth, alignment: .leading)
       VStack(alignment: .leading, spacing: 8) {
         ForEach(row.examples.indices, id: \.self) { index in
           if editing == .example(index) { input }
