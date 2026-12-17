@@ -187,6 +187,46 @@ final class RemoteAPI {
     return names.map { ModelChoice(name: $0.key, parameters: $0.value) }.sorted { $0.name < $1.name }
   }
 
+  /// Provider-specific switches for reasoning. Learning lookups are short, so thinking is
+  /// off by default; models that cannot turn it off reject the switch and are retried without it.
+  static func thinkingOptions(base: String, anthropic: Bool, thinking: Bool) -> [String: Any] {
+    let host = URL(string: (try? address(base)) ?? "")?.host ?? ""
+    if anthropic {
+      return thinking ? ["thinking": ["type": "enabled", "budget_tokens": 2048]] : [:]
+    }
+    if host.hasSuffix("dashscope.aliyuncs.com") || host.hasSuffix("dashscope-intl.aliyuncs.com")
+      || host.hasSuffix("dashscope-us.aliyuncs.com") {
+      return ["enable_thinking": thinking]
+    }
+    if !thinking, host == "api.openai.com" || host == "generativelanguage.googleapis.com" {
+      return ["reasoning_effort": "none"]
+    }
+    return [:]
+  }
+
+  /// Case-insensitive fuzzy filter: substring matches first, then names that contain the
+  /// query's letters in order, ignoring separators such as - . : / and spaces.
+  static func filter(_ models: [ModelChoice], _ query: String) -> [ModelChoice] {
+    func squash(_ s: String) -> [Character] {
+      Array(s.lowercased().filter { $0.isLetter || $0.isNumber })
+    }
+    let q = squash(query)
+    guard !q.isEmpty else { return models }
+    func subsequence(_ name: [Character]) -> Bool {
+      var i = 0
+      for c in name where i < q.count && c == q[i] { i += 1 }
+      return i == q.count
+    }
+    let contains = models.filter {
+      let name = squash($0.name + " " + $0.parameters)
+      return String(name).contains(String(q))
+    }
+    let loose = models.filter {
+      !contains.contains($0) && subsequence(squash($0.name + " " + $0.parameters))
+    }
+    return contains + loose
+  }
+
   /// Hides models that cannot answer chat requests, such as embeddings or speech.
   static func chatModel(_ id: String) -> Bool {
     let lower = id.lowercased()
@@ -209,7 +249,7 @@ final class RemoteAPI {
   /// and trims any prose or code fence around the object before returning.
   func chat(base: String, key: String, anthropic: Bool, model: String, system: String,
             messages: [RemoteMessage], json: Bool, maxTokens: Int, temperature: Double?,
-            limit: Int, progress: @escaping @MainActor (String) -> Void) async throws -> String {
+            thinking: Bool = false, limit: Int, progress: @escaping @MainActor (String) -> Void) async throws -> String {
     guard !key.isEmpty else {
       throw MarginError("请在设置中填写 API Key。 / Enter an API key in Settings.")
     }
@@ -227,15 +267,18 @@ final class RemoteAPI {
       body[openAIHost ? "max_completion_tokens" : "max_tokens"] = maxTokens
       if json { body["response_format"] = ["type": "json_object"] }
     }
-    if let temperature { body["temperature"] = temperature }
+    let reasoning = Self.thinkingOptions(base: base, anthropic: anthropic, thinking: thinking)
+    body.merge(reasoning) { $1 }
+    // Anthropic extended thinking does not accept a custom temperature.
+    if let temperature, reasoning["thinking"] == nil { body["temperature"] = temperature }
     let path = anthropic ? "/messages" : "/chat/completions"
     var (bytes, response) = try await session.bytes(
       for: request(base, path, key: key, anthropic: anthropic, body: body))
     var status = (response as? HTTPURLResponse)?.statusCode ?? 0
-    if status == 400, body["temperature"] != nil || body["response_format"] != nil {
-      // Some models reject sampling or JSON-mode options; retry once with the core request.
-      body["temperature"] = nil
-      body["response_format"] = nil
+    let optional = ["temperature", "response_format", "reasoning_effort", "enable_thinking", "thinking"]
+    if status == 400, optional.contains(where: { body[$0] != nil }) {
+      // Some models reject sampling, JSON-mode or reasoning switches; retry once with the core request.
+      for name in optional { body[name] = nil }
       (bytes, response) = try await session.bytes(
         for: request(base, path, key: key, anthropic: anthropic, body: body))
       status = (response as? HTTPURLResponse)?.statusCode ?? 0

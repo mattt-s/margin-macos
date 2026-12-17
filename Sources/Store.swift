@@ -15,6 +15,7 @@ struct Preferences: Codable, Equatable {
   var remoteProviderId: String?
   var remoteBases: [String: String]?
   var remoteModels: [String: String]?
+  var remoteThinking: Bool?
   var remoteProvider: RemoteProvider { RemoteProvider.named(remoteProviderId) }
   var remoteBase: String {
     get { remoteBases?[remoteProvider.id] ?? remoteProvider.base }

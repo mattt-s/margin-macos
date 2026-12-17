@@ -1275,6 +1275,27 @@ private final class FullScreenTransition: @unchecked Sendable {
     }
   }
   print("Remote OpenAI-compatible and Anthropic protocols, keychain and errors verified")
+  let names = ["qwen-flash", "qwen3-max", "qwen-plus", "gpt-5-mini", "text-flash-001"]
+    .map { ModelChoice(name: $0, parameters: "") }
+  guard RemoteAPI.filter(names, "FLASH").map(\.name) == ["qwen-flash", "text-flash-001"],
+        RemoteAPI.filter(names, "q3 max").map(\.name) == ["qwen3-max"],
+        RemoteAPI.filter(names, "gpt5m").map(\.name) == ["gpt-5-mini"],
+        RemoteAPI.filter(names, " ").count == names.count else { throw MarginError("Model search failed") }
+  func thinking(_ base: String, _ anthropic: Bool = false, _ on: Bool = false) -> String {
+    let options = RemoteAPI.thinkingOptions(base: base, anthropic: anthropic, thinking: on)
+    return String(decoding: try! JSONSerialization.data(withJSONObject: options, options: .sortedKeys),
+                  as: UTF8.self)
+  }
+  guard thinking("https://dashscope.aliyuncs.com/compatible-mode/v1") == #"{"enable_thinking":false}"#,
+        thinking("https://dashscope-intl.aliyuncs.com/compatible-mode/v1", false, true)
+          == #"{"enable_thinking":true}"#,
+        thinking("https://api.openai.com/v1") == #"{"reasoning_effort":"none"}"#,
+        thinking("https://generativelanguage.googleapis.com/v1beta/openai") == #"{"reasoning_effort":"none"}"#,
+        thinking("https://api.openai.com/v1", false, true) == "{}",
+        thinking("https://api.anthropic.com/v1", true) == "{}",
+        thinking("https://api.anthropic.com/v1", true, true).contains(#""type":"enabled""#),
+        thinking(base) == "{}" else { throw MarginError("Thinking switches failed") }
+  print("Model search and thinking switches verified")
   model.switchProvider("custom-openai")
   guard model.prefs.model == "fixture-chat", model.prefs.remoteModels?["custom-anthropic"] == "fixture-chat"
   else { throw MarginError("Provider model memory failed") }

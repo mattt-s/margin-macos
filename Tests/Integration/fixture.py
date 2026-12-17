@@ -51,6 +51,7 @@ class Ollama(BaseHTTPRequestHandler):
         else:
             assert body["messages"][0]["role"] == "system" and body["max_tokens"] > 0
             system, messages = body["messages"][0]["content"], body["messages"][1:]
+        assert not any(k in body for k in ("reasoning_effort", "enable_thinking", "thinking")), body
         roles = [m["role"] for m in messages]
         assert roles[0] == "user" and all(a != b for a, b in zip(roles, roles[1:])), roles
         json_mode = "Return JSON in schema order" in system

@@ -382,6 +382,7 @@ struct ModelSettings: View {
   @State private var apiKey = ""
   @State private var savedKey: String?
   @State private var typedModel = ""
+  @State private var search = ""
   private var internalMode: Bool { m.prefs.builtIn == true }
   private var remoteMode: Bool { m.prefs.remote == true }
   private var managing: Bool { m.managingModels }
@@ -439,12 +440,20 @@ struct ModelSettings: View {
             .foregroundStyle(Color.accentColor)
         }
       }
+      if m.models.count > 6 {
+        TextField(m.t("Search models", "搜索模型"), text: $search,
+                  prompt: Text(m.t("Search, e.g. flash or q3 max", "搜索，例如 flash 或 q3 max")))
+      }
+      let shown = RemoteAPI.filter(m.models, search)
+      if !m.models.isEmpty, shown.isEmpty {
+        Text(m.t("No matching models", "没有匹配的模型")).foregroundStyle(.secondary)
+      }
       if m.models.isEmpty {
         Text(remoteMode ? m.t("No model list yet. Load models or type a model name above.",
                               "暂无模型列表。可点「保存并获取模型」，或在上方直接输入模型名称。")
              : m.t("No models available", "暂无可用模型")).foregroundStyle(.secondary)
       }
-      ForEach(m.models) { model in
+      ForEach(shown) { model in
         HStack {
           VStack(alignment: .leading) {
             Text(model.name).fontWeight(.medium)
@@ -504,6 +513,14 @@ struct ModelSettings: View {
         }
       }
     }
+    Toggle(isOn: Binding(get: { m.prefs.remoteThinking == true }, set: { m.prefs.remoteThinking = $0 })) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(m.t("Deep thinking", "深度思考"))
+        Text(m.t("Off by default for faster, cheaper answers. Some models always think and ignore this.",
+                 "默认关闭，回答更快、更省费用。部分模型无法关闭思考，会忽略此设置。"))
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
     Text(m.t("Selected text and questions are sent to this provider. The key is stored in your Keychain and only sent to this address.",
              "解析的文本和追问会发送给该服务商。API Key 保存在系统钥匙串中，只发送到这个地址。"))
       .font(.caption).foregroundStyle(.secondary)
@@ -513,6 +530,7 @@ struct ModelSettings: View {
     apiBase = m.prefs.remoteBase
     apiKey = ""
     typedModel = ""
+    search = ""
     savedKey = (try? RemoteAPI.address(apiBase)).flatMap(APIKeychain.read)
   }
 

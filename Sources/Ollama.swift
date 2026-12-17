@@ -361,6 +361,7 @@ final class Ollama {
         messages: messages.dropFirst().map { RemoteMessage(role: $0["role"]!, content: $0["content"]!) },
         json: json, maxTokens: question == nil ? 8192 : 4096,
         temperature: options?["temperature"] as? Double,
+        thinking: p.remoteThinking == true,
         limit: question == nil ? 100000 : 6000, progress: progress)
     }
     body["messages"] = messages
