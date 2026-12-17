@@ -818,6 +818,28 @@ private final class FullScreenTransition: @unchecked Sendable {
     print("Saved", new)
     window.contentView = nil
   }
+  window.contentView = NSHostingView(rootView: VocabularyRow(book: book, reader: model,
+    speech: model.speech, row: book.day!.entries[0], remove: {}))
+  let host = window.contentView!
+  window.setContentSize(NSSize(width: 760, height: host.fittingSize.height))
+  window.makeKeyAndOrderFront(nil)
+  NSApp.activate(ignoringOtherApps: true)
+  book.analyze("I choose today.", example: true)
+  try await waitFor({ book.selection == "I choose today." && !book.busy && window.isKeyWindow }, seconds: 5)
+  try await Task.sleep(nanoseconds: 350_000_000)
+  // The first example's delete button sits left of the review button, on the first example line.
+  let removePoint = host.convert(NSPoint(x: 680, y: host.isFlipped ? 18 : host.bounds.maxY - 18), to: nil)
+  for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+    NSApp.postEvent(NSEvent.mouseEvent(with: type, location: removePoint, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!, atStart: false)
+  }
+  try await waitFor({ book.day!.entries[0].examples == ["We choose tomorrow."] }, seconds: 2)
+  book.open(book.day!.date)
+  guard book.day!.entries[0].examples == ["We choose tomorrow."], book.day!.terms == ["choose"]
+  else { throw MarginError("Remove example did not persist") }
+  print("Removed first example with its delete button")
+  window.contentView = nil
 }
 
 @MainActor func checkStudyFeedback(_ model: Reader, _ dir: URL) async throws {

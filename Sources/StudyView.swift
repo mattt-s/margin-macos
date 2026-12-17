@@ -1343,6 +1343,15 @@ struct VocabularyRow: View {
     }) { self.editing = nil }
   }
 
+  private func removeExample(_ index: Int) {
+    book.cancelAnalysis()
+    book.edit { day in
+      guard let entry = day.entries.firstIndex(where: { $0.id == row.id }),
+            day.entries[entry].examples.indices.contains(index) else { return }
+      day.entries[entry].examples.remove(at: index)
+    }
+  }
+
   private var input: some View {
     VStack(alignment: .leading, spacing: 5) {
       LookupInput(text: $text, submit: save)
@@ -1382,16 +1391,16 @@ struct VocabularyRow: View {
                 .font(.system(size: 15))
                 .contextMenu {
                   Button(t("Edit example", "编辑例句")) { begin(.example(index), row.examples[index]) }
-                  Button(t("Remove example", "删除例句"), role: .destructive) {
-                    book.cancelAnalysis()
-                    book.edit { day in
-                      guard let entry = day.entries.firstIndex(where: { $0.id == row.id }),
-                            day.entries[entry].examples.indices.contains(index) else { return }
-                      day.entries[entry].examples.remove(at: index)
-                    }
-                  }
+                  Button(t("Remove example", "删除例句"), role: .destructive) { removeExample(index) }
                 }
               Spacer(minLength: 0)
+              Button(role: .destructive) { removeExample(index) } label: {
+                Image(systemName: "xmark.circle").frame(width: 18, height: 18)
+              }
+              .foregroundStyle(Color.studyMuted)
+              .opacity(expanded ? 1 : 0).disabled(editing != nil)
+              .help(t("Remove example", "删除例句"))
+              .accessibilityLabel(t("Remove example", "删除例句"))
             }
           }
         }

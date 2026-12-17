@@ -27,7 +27,7 @@
 | MARGIN_TEST | 检查内容 |
 |---|---|
 | `window-keys` | 启动和重新打开学习窗口，设置、学习与输入窗口的快捷键 |
-| `vocabulary-clicks` | 单击解析、双击编辑、输入法组词、回车保存和追加第二条例句 |
+| `vocabulary-clicks` | 单击解析、双击编辑、输入法组词、回车保存、追加第二条例句和用例句删除按钮删掉一条 |
 | `analysis-reveal` | 选中内容被遮挡时自动滚动，已可见时保持位置，检查半高限制和跨启动恢复 |
 | `study-feedback` | 流式预览和旧解析的空行处理、缓存命中与重新解析 |
 | `expression-wrap` | 在宽窄两种窗口中显示长例句，可配合 `MARGIN_STUDY_PREVIEW` 输出截图人工核对 |
