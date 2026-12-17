@@ -748,7 +748,7 @@ private final class FullScreenTransition: @unchecked Sendable {
   }
 }
 
-/// Prints main-thread time per scrolled frame of a 54-entry list. A measurement, not a pass/fail check.
+/// Prints main-thread time per scrolled frame of a 54-entry list, or MARGIN_PERF_COUNT entries. A measurement, not a pass/fail check.
 @MainActor func checkVocabularyPerformance(_ model: Reader, _ dir: URL) async throws {
   let folder = dir.appendingPathComponent("perf")
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -756,7 +756,8 @@ private final class FullScreenTransition: @unchecked Sendable {
   let book = StudyBook(reader: model)
   book.today()
   book.edit { day in
-    day.entries = (1...54).map { i in
+    let count = Int(ProcessInfo.processInfo.environment["MARGIN_PERF_COUNT"] ?? "") ?? 54
+    day.entries = (1...count).map { i in
       StudyEntry(term: i % 7 == 0 ? "take something into account \(i)" : "entry \(i)",
                  examples: i % 4 == 0 ? ["Researchers argue that sustained investment in public transport reduces congestion \(i)."] : [])
     }

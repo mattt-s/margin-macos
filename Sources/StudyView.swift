@@ -439,6 +439,9 @@ struct StudyView: View {
   @State private var term = ""
   @State private var addedEntryID: UUID?
   @State private var analysisTarget: CGRect?
+  /// Width of the term column in the vocabulary list, remembered across launches.
+  @AppStorage("vocabularyTermWidth") private var termWidth = 182.0
+  @State private var dragTermWidth: Double?
   @State private var calendarVisible = false
   @State private var searchCalendar = false
   @State private var dateQuery = ""
@@ -862,8 +865,9 @@ struct StudyView: View {
           .buttonStyle(StudyButton(primary: true))
         generateButton(day)
       }.controlSize(.large).disabled(book.busy)
+      let shownWidth = CGFloat(dragTermWidth ?? termWidth)
       HStack {
-        Text(t("Vocabulary", "单词 / 词组")).frame(width: 182, alignment: .leading)
+        Text(t("Vocabulary", "单词 / 词组")).frame(width: shownWidth, alignment: .leading)
         Text(t("Examples", "例句")).help(t("Click to analyze", "点击分析"))
         Spacer()
         Picker(t("Order added", "添加顺序"), selection: $vocabularyOrder) {
@@ -871,16 +875,45 @@ struct StudyView: View {
           Text(t("Oldest first", "最早添加在前")).tag(VocabularyOrder.oldest)
         }.pickerStyle(.menu).labelsHidden().fixedSize()
       }.font(.system(size: 12, weight: .medium)).foregroundStyle(Color.studyMuted).padding(.horizontal, 12)
+        .overlay(alignment: .leading) { columnHandle(shownWidth) }
       VocabularyTable(book: book, reader: reader, speech: speech, rows: vocabularyOrder.rows(day),
                       order: vocabularyOrder, added: addedEntryID, target: analysisTarget,
-                      disabled: book.busy && book.selection.isEmpty,
+                      disabled: book.busy && book.selection.isEmpty, termWidth: CGFloat(termWidth),
                       remove: { removing = $0 }, onAnalyze: { analysisTarget = $0 })
         .onChange(of: book.selection) { value in
           if value.isEmpty { analysisTarget = nil }
         }
         .id(day.date)
         .background(.background, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(alignment: .topLeading) {
+          // Preview the new boundary while dragging. Rows re-wrap once, when the drag ends.
+          if dragTermWidth != nil {
+            Color.studyBlue.opacity(0.55).frame(width: 1.5).padding(.vertical, 4)
+              .offset(x: Self.termColumnInset + shownWidth + 4).allowsHitTesting(false)
+          }
+        }
     }
+  }
+
+  /// Leading padding of a row before the term column.
+  static let termColumnInset: CGFloat = 12
+  static let termWidthRange: ClosedRange<Double> = 120...460
+
+  /// A drag handle between the term and example headers. Double-click restores the default width.
+  private func columnHandle(_ shown: CGFloat) -> some View {
+    Capsule().fill(dragTermWidth == nil ? Color.studyLine : Color.studyBlue).frame(width: 2, height: 14)
+      .frame(width: 12, height: 24).contentShape(Rectangle())
+      .offset(x: Self.termColumnInset + shown - 2)
+      .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+      .gesture(DragGesture(minimumDistance: 1).onChanged { value in
+        let width = termWidth + value.translation.width
+        dragTermWidth = min(max(width, Self.termWidthRange.lowerBound), Self.termWidthRange.upperBound)
+      }.onEnded { _ in
+        if let dragTermWidth { termWidth = dragTermWidth.rounded() }
+        dragTermWidth = nil
+      })
+      .simultaneousGesture(TapGesture(count: 2).onEnded { termWidth = 182 })
+      .help(t("Drag to resize the word column. Double-click to reset.", "拖动调整单词列宽度，双击恢复默认"))
   }
 
   private func reading(_ day: StudyDay, _ passage: Passage) -> some View {
@@ -1002,6 +1035,7 @@ struct VocabularyTable: NSViewRepresentable {
   /// The clicked text in table coordinates. Kept visible when the discussion pane shrinks the list.
   let target: CGRect?
   let disabled: Bool
+  var termWidth: CGFloat = 182
   let remove: (StudyEntry) -> Void
   let onAnalyze: (CGRect?) -> Void
 
@@ -1017,6 +1051,7 @@ struct VocabularyTable: NSViewRepresentable {
     var playing: String?
     var chinese: Bool
     var disabled: Bool
+    var termWidth: CGFloat
   }
 
   @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -1042,13 +1077,14 @@ struct VocabularyTable: NSViewRepresentable {
     private func props(for row: StudyEntry) -> Props {
       Props(row: row, selected: VocabularyRowContent.isSelected(row, parent.book.selection),
             playing: VocabularyRowContent.playing(row, parent.speech),
-            chinese: parent.reader.prefs.uiLanguage == "zh-CN", disabled: parent.disabled)
+            chinese: parent.reader.prefs.uiLanguage == "zh-CN", disabled: parent.disabled,
+            termWidth: parent.termWidth)
     }
 
     private func content(_ p: Props, live: Bool) -> AnyView {
       let id = p.row.id
       let row = VocabularyRowContent(book: parent.book, reader: parent.reader, row: p.row,
-        selected: p.selected, playing: p.playing, chinese: p.chinese,
+        selected: p.selected, playing: p.playing, chinese: p.chinese, termWidth: p.termWidth,
         remove: { [weak self] in self?.parent.remove(p.row) },
         onAnalyze: { [weak self] frame in self?.analyze(id, frame) })
         .equatable()
@@ -1506,6 +1542,7 @@ struct VocabularyRowContent: View, Equatable {
   /// The term or example of this row whose audio is playing, if any.
   let playing: String?
   let chinese: Bool
+  var termWidth: CGFloat = 182
   let remove: () -> Void
   enum Field: Hashable { case term, example(Int) }
   var onAnalyze: (CGRect?) -> Void = { _ in }
@@ -1515,6 +1552,7 @@ struct VocabularyRowContent: View, Equatable {
 
   static func == (a: Self, b: Self) -> Bool {
     a.row == b.row && a.selected == b.selected && a.playing == b.playing && a.chinese == b.chinese
+      && a.termWidth == b.termWidth
       && a.book === b.book && a.reader === b.reader
   }
 
@@ -1621,7 +1659,7 @@ struct VocabularyRowContent: View, Equatable {
 
           }
         }
-      }.frame(width: 182, alignment: .leading)
+      }.frame(width: termWidth, alignment: .leading)
       VStack(alignment: .leading, spacing: 8) {
         ForEach(row.examples.indices, id: \.self) { index in
           if editing == .example(index) { input }
