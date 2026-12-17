@@ -1552,6 +1552,9 @@ private struct DictationView: View {
   @State private var index = 0
   @State private var checked = false
   @State private var reveal = false
+  @State private var added: Set<String> = []
+  @State private var addMessage = ""
+  @State private var addFailed = false
   @FocusState private var focus: Int?
   private let letterWidth = ("M" as NSString).size(withAttributes: [
     .font: NSFont.monospacedSystemFont(ofSize: 23, weight: .regular)
@@ -1595,10 +1598,30 @@ private struct DictationView: View {
     return true
   }
 
+  /// Sentence-initial capitals are not part of the word; keep names and acronyms as written.
+  private func vocabularyTerm(_ text: String, first: Bool) -> String {
+    guard first, let head = text.first, head.isUppercase,
+          text.dropFirst().allSatisfy({ !$0.isUppercase }) else { return text }
+    return text.lowercased()
+  }
+
+  private func addToLatest(_ term: String) {
+    do {
+      let date = try book.addToLatest(term)
+      added.insert(StudyLine.key(term))
+      addFailed = false
+      addMessage = t("Added “\(term)” to the \(date) list.", "已把“\(term)”加入 \(date) 的单词表")
+    } catch {
+      addFailed = true
+      addMessage = error.localizedDescription
+    }
+  }
+
   private func move(_ next: Int) {
     index = next
     checked = false
     reveal = false
+    addMessage = ""
     let line = StudyLine(passage.sentences[next], terms: day.sourceTerms)
     focus = line.blanks(targetsOnly: targetsOnly).first
     speech.stopStudy()
@@ -1684,11 +1707,22 @@ private struct DictationView: View {
                 }
                 .overlay(alignment: .bottom) {
                   if checked && !correct(i, part.text) {
-                    Text(part.text)
-                      .font(.system(size: 15, weight: .semibold, design: .monospaced))
-                      .foregroundStyle(.green)
-                      .accessibilityLabel(t("Correct spelling", "正确拼写") + " " + part.text)
-                      .offset(y: 22)
+                    let term = vocabularyTerm(part.text, first: i == blanks.first)
+                    let done = added.contains(StudyLine.key(term))
+                    HStack(spacing: 3) {
+                      Text(part.text)
+                        .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.green)
+                        .accessibilityLabel(t("Correct spelling", "正确拼写") + " " + part.text)
+                      Button { addToLatest(term) } label: {
+                        Image(systemName: done ? "checkmark.circle.fill" : "plus.circle")
+                          .font(.system(size: 14, weight: .semibold))
+                          .foregroundStyle(done ? Color.green : Color.studyBlue)
+                      }.buttonStyle(.plain).disabled(done)
+                        .help(done ? t("Added to the latest list", "已加入最新单词表")
+                                   : t("Add to the latest vocabulary list", "加入最新一日的单词表"))
+                        .accessibilityLabel(t("Add \(term) to the latest vocabulary list", "把 \(term) 加入最新一日的单词表"))
+                    }.fixedSize().offset(y: 22)
                   }
                 }
                 .padding(.bottom, checked ? 24 : 0)
@@ -1702,9 +1736,13 @@ private struct DictationView: View {
             HStack(spacing: 12) {
               Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
               Text(t("Correct", "正确") + " \(right) / \(blanks.count)").font(.headline)
-              if right < blanks.count {
+              if !addMessage.isEmpty {
                 Divider().frame(height: 16)
-                Text(t("Corrections are below the red lines.", "错词下方已显示正确拼写")).foregroundStyle(Color.studyMuted)
+                Text(addMessage).foregroundStyle(addFailed ? Color.red : Color.studyMuted)
+              } else if right < blanks.count {
+                Divider().frame(height: 16)
+                Text(t("Corrections are below the red lines. Click + to add one to the latest list.",
+                       "错词下方已显示正确拼写，点 + 加入最新单词表")).foregroundStyle(Color.studyMuted)
               }
             }.padding(13).background(Color.studySoft, in: RoundedRectangle(cornerRadius: 12))
           }

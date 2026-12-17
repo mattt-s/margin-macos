@@ -448,6 +448,33 @@ func footprint(_ pid: Int32) -> UInt64 {
   print("Date filtering, leap day, calendar lookup and missing dates verified")
 }
 
+@MainActor func checkDictationAdd(_ model: Reader, _ dir: URL) async throws {
+  let folder = dir.appendingPathComponent("dictation-add")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  for date in ["2001-01-01", "2001-01-02"] {
+    try JSONEncoder().encode(StudyDay(date: date)).write(to: folder.appendingPathComponent(date + ".margin.json"))
+  }
+  model.useFolder(folder)
+  let book = StudyBook(reader: model)
+  try await waitFor({ book.folder == folder && book.day?.date == "2001-01-02" }, seconds: 5)
+  // Practising an older sheet writes to the newest sheet on disk.
+  book.open("2001-01-01")
+  guard try book.addToLatest("implemented") == "2001-01-02", book.day?.date == "2001-01-01",
+        book.day?.entries.isEmpty == true else { throw MarginError("Dictation add changed the open sheet") }
+  let saved = try JSONDecoder().decode(StudyDay.self, from: Data(contentsOf: folder.appendingPathComponent("2001-01-02.margin.json")))
+  guard saved.terms == ["implemented"],
+        FileManager.default.fileExists(atPath: folder.appendingPathComponent("2001-01-02.margin.html").path) else {
+    throw MarginError("Dictation add was not saved to the newest sheet")
+  }
+  var rejected = false
+  do { try book.addToLatest("Implemented") } catch { rejected = true }
+  guard rejected else { throw MarginError("Duplicate dictation add was accepted") }
+  // On the newest sheet the open list updates in place.
+  book.open("2001-01-02")
+  guard try book.addToLatest("healthier") == "2001-01-02",
+        book.day?.terms == ["implemented", "healthier"] else { throw MarginError("Dictation add to open sheet failed") }
+  print("Dictation words added to the newest sheet, duplicates rejected")
+}
 @MainActor func checkReview(_ model: Reader, _ dir: URL) async throws {
   let fm = FileManager.default
   let folder = dir.appendingPathComponent("review")
@@ -1444,6 +1471,9 @@ private final class FullScreenTransition: @unchecked Sendable {
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "review" {
     return try await checkReview(model, dir)
+  }
+  if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "dictation-add" {
+    return try await checkDictationAdd(model, dir)
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "date-search" {
     return try checkDateSearch(model, dir)

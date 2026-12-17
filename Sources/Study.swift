@@ -633,6 +633,23 @@ final class StudySheetWriter: @unchecked Sendable {
     }
   }
 
+  /// Adds a word missed in dictation to the newest sheet. Returns that sheet's date.
+  @discardableResult func addToLatest(_ term: String) throws -> String {
+    let value = term.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let folder, let target = dates.first, !value.isEmpty else {
+      throw MarginError(reader.t("No study sheet to add to.", "没有可加入的学习表。"))
+    }
+    let typed = StudyLine.key(value)
+    let current = day?.date == target
+    var sheet = try current ? (day ?? StudyDay(date: target)) : readDay(target, in: folder)
+    guard !sheet.terms.contains(where: { StudyLine.key($0) == typed }) else {
+      throw MarginError(reader.t("Already on the \(target) list.", "\(target) 的单词表已有这个词。"))
+    }
+    sheet.entries.append(StudyEntry(term: value))
+    guard current ? edit({ $0 = sheet }) : save(sheet, select: false) else { throw MarginError(error) }
+    return target
+  }
+
   func ask() {
     let prompt = question.trimmingCharacters(in: .whitespacesAndNewlines)
     guard canFollowUp, !busy, !prompt.isEmpty else { return }
