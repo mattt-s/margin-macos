@@ -428,16 +428,22 @@ struct ModelSettings: View {
       if !remoteMode || savedKey != nil { await m.refreshModels() }
     }
     Section(m.t("Available models", "可用模型")) {
+      HStack {
+        Text(m.t("Current model", "当前使用"))
+        Spacer()
+        if m.prefs.model.isEmpty {
+          Text(m.t("None selected", "尚未选择")).foregroundStyle(.secondary)
+        } else {
+          Label(m.prefs.model, systemImage: "checkmark.circle.fill")
+            .foregroundStyle(Color.accentColor).fontWeight(.medium).textSelection(.enabled)
+        }
+      }
       if remoteMode {
         HStack {
           TextField(m.t("Model name, e.g. gpt-5-mini", "模型名称，例如 qwen-plus"), text: $typedModel)
             .onSubmit(useTyped)
           Button(m.t("Use", "使用"), action: useTyped)
             .disabled(typedModel.trimmingCharacters(in: .whitespaces).isEmpty)
-        }
-        if !m.prefs.model.isEmpty, !m.models.contains(where: { $0.name == m.prefs.model }) {
-          Label(m.t("Selected: ", "当前使用：") + m.prefs.model, systemImage: "checkmark")
-            .foregroundStyle(Color.accentColor)
         }
       }
       if m.models.count > 6 {
