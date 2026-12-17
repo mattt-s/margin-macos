@@ -1598,11 +1598,19 @@ private struct DictationView: View {
     return true
   }
 
-  /// Sentence-initial capitals are not part of the word; keep names and acronyms as written.
-  private func vocabularyTerm(_ text: String, first: Bool) -> String {
-    guard first, let head = text.first, head.isUppercase,
+  /// Capitals that only mark a sentence start or a title-case heading are not part of the
+  /// word, so "The Unseen Mechanism" yields "mechanism". Names mid-sentence and acronyms stay.
+  private func vocabularyTerm(_ text: String, first: Bool, title: Bool) -> String {
+    guard first || title, let head = text.first, head.isUppercase,
           text.dropFirst().allSatisfy({ !$0.isUppercase }) else { return text }
     return text.lowercased()
+  }
+
+  private func isTitleCase(_ line: StudyLine) -> Bool {
+    let words = line.pieces.filter(\.word).map(\.text)
+    let small: Set<String> = ["a", "an", "and", "as", "at", "but", "by", "for", "in", "nor", "of", "on",
+                              "or", "the", "to", "vs", "with"]
+    return words.count > 1 && words.allSatisfy { $0.first?.isUppercase == true || small.contains($0) }
   }
 
   private func addToLatest(_ term: String) {
@@ -1649,6 +1657,7 @@ private struct DictationView: View {
       } else if let position = available.firstIndex(of: index) {
         let line = StudyLine(passage.sentences[index], terms: day.sourceTerms)
         let blanks = line.blanks(targetsOnly: targetsOnly)
+        let titleCase = isTitleCase(line)
         HStack(spacing: available.count < 60 ? 7 : 1) {
           ForEach(available.indices, id: \.self) { i in
             Capsule().fill(i == position ? Color.studyBlue : i < position ? Color.green.opacity(0.55) : Color.studyLine)
@@ -1707,12 +1716,12 @@ private struct DictationView: View {
                 }
                 .overlay(alignment: .bottom) {
                   if checked && !correct(i, part.text) {
-                    let term = vocabularyTerm(part.text, first: i == blanks.first)
+                    let term = vocabularyTerm(part.text, first: i == blanks.first, title: titleCase)
                     let done = added.contains(StudyLine.key(term))
-                    Text(part.text)
+                    Text(term)
                       .font(.system(size: 15, weight: .semibold, design: .monospaced))
                       .foregroundStyle(.green)
-                      .accessibilityLabel(t("Correct spelling", "正确拼写") + " " + part.text)
+                      .accessibilityLabel(t("Correct spelling", "正确拼写") + " " + term)
                       .overlay(alignment: .trailing) {
                         // Beside the centred correction so the word stays under its blank.
                         Button { addToLatest(term) } label: {
