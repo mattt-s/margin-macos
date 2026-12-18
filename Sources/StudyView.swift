@@ -452,6 +452,8 @@ struct StudyView: View {
   @State private var calendarVisible = false
   @State private var searchCalendar = false
   @State private var dateQuery = ""
+  @State private var wordQuery = ""
+  @State private var wordReveal: WordReveal?
   @State private var dateHint: String?
   @State private var chosenDate = Date()
   @State private var confirmGeneration = false
@@ -462,6 +464,53 @@ struct StudyView: View {
   private func clearSearch() {
     dateQuery = ""
     dateHint = nil
+  }
+
+  private var wordSearchText: String { wordQuery.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+  private func clearWordSearch() {
+    wordQuery = ""
+    wordReveal = nil
+  }
+
+  private var wordSearch: some View {
+    HStack(spacing: 4) {
+      Image(systemName: "text.magnifyingglass").foregroundStyle(.secondary)
+      TextField(t("Search words", "搜索单词"), text: $wordQuery)
+        .textFieldStyle(.plain).font(.system(size: 12))
+        .accessibilityLabel(t("Search words in all sheets", "在所有学习表中搜索单词"))
+        .onSubmit { if let first = filteredDates.first { openMatch(first) } }
+      if book.indexing { ProgressView().controlSize(.mini) }
+      if !wordQuery.isEmpty {
+        Button(action: clearWordSearch) { Image(systemName: "xmark.circle.fill") }
+          .buttonStyle(.borderless).help(t("Clear search", "清除搜索"))
+      }
+    }.padding(.horizontal, 11).frame(height: 34)
+      .background(Color.studyPaper.opacity(0.86), in: RoundedRectangle(cornerRadius: 10))
+      .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.studyLine))
+      .foregroundStyle(Color.studyMuted).disabled(book.folder == nil)
+      .onChange(of: wordSearchText) { if !$0.isEmpty { book.loadWordIndex() } }
+  }
+
+  /// Dates that match the date filter and, while a word search is active, contain the word.
+  private var filteredDates: [String] {
+    let byDate = book.matchingDates(dateQuery)
+    let word = wordSearchText
+    guard !word.isEmpty else { return byDate }
+    let found = Set(book.datesContaining(word))
+    return byDate.filter(found.contains)
+  }
+
+  /// Opens a sheet found by word search and scrolls its first matching row into view.
+  private func openMatch(_ key: String) {
+    let word = wordSearchText
+    if key != book.day?.date { book.open(key) }
+    guard let day = book.day, day.date == key else { return }
+    page = .words
+    let rows = vocabularyOrder.rows(day)
+    guard let row = rows.first(where: { StudyBook.contains($0.term, word) })
+            ?? rows.first(where: { StudyBook.matches($0, word) }) else { return }
+    wordReveal = WordReveal(date: key, id: row.id, token: (wordReveal?.token ?? 0) + 1)
   }
 
   private var dateSearch: some View {
@@ -551,6 +600,7 @@ struct StudyView: View {
           .frame(width: 36, height: 36).background(Color.studyFill.gradient, in: RoundedRectangle(cornerRadius: 10))
         Text("Margin").font(.system(size: 26, weight: .bold, design: .serif))
       }.padding(.vertical, 9)
+      wordSearch
       dateSearch
       HStack(spacing: 8) {
         Button { clearSearch(); book.today() } label: {
@@ -564,8 +614,13 @@ struct StudyView: View {
           .help(t("Choose date…", "选择日期新建…"))
           .popover(isPresented: $calendarVisible, arrowEdge: .trailing) { dateCalendar(search: false) }
       }.buttonStyle(StudyButton(height: 34)).disabled(book.folder == nil)
-      let matches = book.matchingDates(dateQuery)
-      if let hint = dateHint ?? (!dateQuery.isEmpty && matches.isEmpty ? t("No matching sheets", "没有匹配的学习表") : nil) {
+      let matches = filteredDates
+      let searching = !wordSearchText.isEmpty
+      if searching && book.wordIndex == nil {
+        Text(t("Searching sheets…", "正在搜索学习表…")).font(.caption).foregroundStyle(.secondary)
+      } else if let hint = dateHint ?? ((!dateQuery.isEmpty || searching) && matches.isEmpty
+          ? (searching ? t("No sheets contain this word", "没有包含该单词的学习表") : t("No matching sheets", "没有匹配的学习表"))
+          : nil) {
         Text(hint).font(.caption).foregroundStyle(.secondary)
       }
       ScrollViewReader { proxy in
@@ -582,7 +637,9 @@ struct StudyView: View {
                   weekday: Calendar.current.isDateInToday(date) ? t("Today", "今天")
                     : Calendar.current.isDateInYesterday(date) ? t("Yesterday", "昨天") : formatted(date, "EEE"),
                   selected: key == book.day?.date, removeTitle: t("Delete study sheet", "删除学习表"),
-                  open: { if key != book.day?.date { book.open(key) } }, remove: { deletingDate = key })
+                  open: {
+                    if searching { openMatch(key) } else if key != book.day?.date { book.open(key) }
+                  }, remove: { deletingDate = key })
                   .id(key).help(key)
               }
             }
@@ -767,6 +824,7 @@ struct StudyView: View {
       calendarVisible = false
       searchCalendar = false
       clearSearch()
+      clearWordSearch()
       deletingDate = nil
       removing = nil
       confirmGeneration = false
@@ -900,6 +958,7 @@ struct StudyView: View {
         .overlay(alignment: .leading) { columnHandle(shownWidth) }
       VocabularyTable(book: book, reader: reader, speech: speech, rows: vocabularyOrder.rows(day),
                       order: vocabularyOrder, added: addedEntryID, target: analysisTarget,
+                      highlight: wordSearchText, reveal: wordReveal?.date == day.date ? wordReveal : nil,
                       disabled: book.busy && book.selection.isEmpty, termWidth: CGFloat(termWidth),
                       remove: { removing = $0 }, insertBelow: { insert($0, below: $1) },
                       onAnalyze: { analysisTarget = $0 })
@@ -1047,6 +1106,13 @@ struct StudyView: View {
 /// The vocabulary list as an AppKit table. The table scrolls its cached row views directly,
 /// so the window's SwiftUI layout, hover and tracking work do not run on every scrolled frame.
 /// Each row stays a SwiftUI `VocabularyRowContent` in its own small hosting view.
+/// A request from word search to scroll a sheet's row into view. A new token repeats the scroll.
+struct WordReveal: Equatable {
+  let date: String
+  let id: UUID
+  let token: Int
+}
+
 struct VocabularyTable: NSViewRepresentable {
   let book: StudyBook
   let reader: Reader
@@ -1057,6 +1123,10 @@ struct VocabularyTable: NSViewRepresentable {
   let added: UUID?
   /// The clicked text in table coordinates. Kept visible when the discussion pane shrinks the list.
   let target: CGRect?
+  /// Word search text to mark in yellow. Empty when no search is active.
+  var highlight = ""
+  /// A row found by word search to scroll into view once per token.
+  var reveal: WordReveal?
   let disabled: Bool
   var termWidth: CGFloat = 182
   let remove: (StudyEntry) -> Void
@@ -1076,6 +1146,7 @@ struct VocabularyTable: NSViewRepresentable {
     var chinese: Bool
     var disabled: Bool
     var termWidth: CGFloat
+    var highlight: String
   }
 
   @MainActor final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
@@ -1092,6 +1163,8 @@ struct VocabularyTable: NSViewRepresentable {
     private var sizer: NSHostingController<AnyView>?
     private var order: StudyView.VocabularyOrder
     private var handledAdded: UUID?
+    private var handledReveal: Int?
+    private var pendingReveal: UUID?
     private var target: CGRect?
     private var width: CGFloat = 0
 
@@ -1105,13 +1178,14 @@ struct VocabularyTable: NSViewRepresentable {
       Props(row: row, selected: VocabularyRowContent.isSelected(row, parent.book.selection),
             playing: VocabularyRowContent.playing(row, parent.speech),
             chinese: parent.reader.prefs.uiLanguage == "zh-CN", disabled: parent.disabled,
-            termWidth: parent.termWidth)
+            termWidth: parent.termWidth, highlight: parent.highlight)
     }
 
     private func content(_ p: Props, live: Bool) -> AnyView {
       let id = p.row.id
       let row = VocabularyRowContent(book: parent.book, reader: parent.reader, row: p.row,
         selected: p.selected, playing: p.playing, chinese: p.chinese, termWidth: p.termWidth,
+        highlight: p.highlight,
         remove: { [weak self] in self?.parent.remove(p.row) },
         insertBelow: { [weak self] in self?.parent.insertBelow($0, p.row) ?? false },
         onAnalyze: { [weak self] frame in self?.analyze(id, frame) })
@@ -1207,10 +1281,30 @@ struct VocabularyTable: NSViewRepresentable {
         target = parent.target
         reveal()
       }
+      if let request = parent.reveal, request.token != handledReveal {
+        handledReveal = request.token
+        pendingReveal = request.id
+        DispatchQueue.main.async { [weak self] in self?.revealSearchMatch() }
+      }
+    }
+
+    /// Centers the row found by word search. Waits until the table has a width and measured rows.
+    private func revealSearchMatch() {
+      guard width > 0, let id = pendingReveal, let table, let scroll = table.enclosingScrollView,
+            let index = rows.firstIndex(where: { $0.id == id }) else { return }
+      // A new table starts with a placeholder frame. Wait for the real one and its row heights.
+      let visible = scroll.contentView.bounds.height
+      guard visible > 0, abs(table.bounds.width - scroll.contentView.bounds.width) < 1 else { return }
+      pendingReveal = nil
+      let rect = table.rect(ofRow: index)
+      let y = max(0, min(rect.midY - visible / 2, table.bounds.height - visible))
+      scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
+      scroll.reflectScrolledClipView(scroll.contentView)
     }
 
     /// Shows the clicked text after the discussion pane opens or the divider moves.
     @objc func reveal() {
+      if pendingReveal != nil { DispatchQueue.main.async { [weak self] in self?.revealSearchMatch() } }
       guard let target else { return }
       DispatchQueue.main.async { [weak self] in
         guard let self, self.target == target, let table = self.table else { return }
@@ -1229,6 +1323,7 @@ struct VocabularyTable: NSViewRepresentable {
           context.duration = 0
           table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<self.rows.count))
         }
+        self.revealSearchMatch()
       }
     }
 
@@ -1574,6 +1669,8 @@ struct VocabularyRowContent: View, Equatable {
   let playing: String?
   let chinese: Bool
   var termWidth: CGFloat = 182
+  /// Word search text, shown on a yellow background wherever it occurs.
+  var highlight = ""
   let remove: () -> Void
   /// Adds a word right below this one. Returns false when the word was not added.
   var insertBelow: (String) -> Bool = { _ in false }
@@ -1585,7 +1682,7 @@ struct VocabularyRowContent: View, Equatable {
 
   static func == (a: Self, b: Self) -> Bool {
     a.row == b.row && a.selected == b.selected && a.playing == b.playing && a.chinese == b.chinese
-      && a.termWidth == b.termWidth
+      && a.termWidth == b.termWidth && a.highlight == b.highlight
       && a.book === b.book && a.reader === b.reader
   }
 
@@ -1612,7 +1709,7 @@ struct VocabularyRowContent: View, Equatable {
       book.analyze(value, example: field != .term)
     }
     let edit = { begin(field, value) }
-    return Text(value)
+    return Text(StudyBook.highlighted(value, highlight))
       .multilineTextAlignment(.leading)
       .fixedSize(horizontal: false, vertical: true)
       .contentShape(Rectangle())
