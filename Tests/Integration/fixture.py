@@ -130,7 +130,8 @@ class Ollama(BaseHTTPRequestHandler):
             elif os.getenv("MARGIN_TEST") == "study-followup":
                 messages = body["messages"]
                 context = json.loads(messages[1]["content"])
-                assert context == {"selection": "hear me out", "explanation": "Study feedback"}
+                assert context in ({"selection": "hear me out", "explanation": "Study feedback"},
+                                   {"selection": "I choose today.", "explanation": "Study feedback"})
                 question = messages[-1]["content"]
                 if question == "fail":
                     self.send_error(500)

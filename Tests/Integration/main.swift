@@ -1367,6 +1367,15 @@ private final class FullScreenTransition: @unchecked Sendable {
   book.ask()
   book.cancelAnalysis()
   guard book.turns.isEmpty, book.question.isEmpty, !book.canFollowUp else { throw MarginError("Close failed") }
+  book.analyze("I choose today.", example: true)
+  try await waitFor({ !book.busy && findField(window.contentView!) != nil }, seconds: 5)
+  guard book.canFollowUp, book.turns.isEmpty else { throw MarginError("Example follow-up unavailable") }
+  book.question = "Q0"
+  book.ask()
+  try await waitFor({ !book.busy })
+  guard book.turns.first?.answer == "A0", book.followUpError.isEmpty else { throw MarginError("Example follow-up failed") }
+  book.cancelAnalysis()
+  print("Example sentence follow-up verified")
   print("Return, five rounds, history, retry, cancellation and unchanged JSON/HTML verified")
   if let real = ProcessInfo.processInfo.environment["MARGIN_STUDY_MODEL"] {
     model.prefs.model = real

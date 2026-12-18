@@ -353,7 +353,7 @@ final class StudySheetWriter: @unchecked Sendable {
   @Published private(set) var turns: [Turn] = []
   @Published private(set) var followUpError = ""
   var canFollowUp: Bool {
-    !selectionIsExample && !selection.isEmpty && !feedback.isEmpty && error.isEmpty && (!busy || !turns.isEmpty)
+    !selection.isEmpty && !feedback.isEmpty && error.isEmpty && (!busy || !turns.isEmpty)
   }
   struct Candidate {
     let passage: Passage
