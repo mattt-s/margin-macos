@@ -1181,7 +1181,9 @@ struct VocabularyTable: NSViewRepresentable {
       Props(row: row, selected: VocabularyRowContent.isSelected(row, parent.book.selection),
             playing: VocabularyRowContent.playing(row, parent.speech),
             chinese: parent.reader.prefs.uiLanguage == "zh-CN", disabled: parent.disabled,
-            termWidth: parent.termWidth, highlight: parent.highlight)
+            termWidth: parent.termWidth,
+            // Rows without a match keep their props, so a search re-renders only the matching rows.
+            highlight: StudyBook.matches(row, parent.highlight) ? parent.highlight : "")
     }
 
     private func content(_ p: Props, live: Bool) -> AnyView {
@@ -1315,6 +1317,15 @@ struct VocabularyTable: NSViewRepresentable {
       }
     }
 
+    /// A focused SwiftUI text field elsewhere in the window, such as a sidebar search box, makes
+    /// SwiftUI refresh the window's focus state on every frame of a full-screen scroll, which
+    /// re-lays out the whole window. Scrolling the list ends that typing, as clicking it would.
+    @objc func willScroll() {
+      guard let table, let window = table.window, let editor = window.firstResponder as? NSTextView,
+            editor.isFieldEditor, let field = editor.delegate as? NSView, !field.isDescendant(of: table) else { return }
+      window.makeFirstResponder(nil)
+    }
+
     @objc func resized() {
       guard let table, table.bounds.width != width else { return }
       width = table.bounds.width
@@ -1388,6 +1399,8 @@ struct VocabularyTable: NSViewRepresentable {
       name: NSView.frameDidChangeNotification, object: table)
     NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.reveal),
       name: NSView.frameDidChangeNotification, object: scroll)
+    NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.willScroll),
+      name: NSScrollView.willStartLiveScrollNotification, object: scroll)
     coordinator.update(self)
     return scroll
   }
@@ -1712,7 +1725,8 @@ struct VocabularyRowContent: View, Equatable {
       book.analyze(value, example: field != .term)
     }
     let edit = { begin(field, value) }
-    return Text(StudyBook.highlighted(value, highlight))
+    let text = StudyBook.contains(value, highlight) ? Text(StudyBook.highlighted(value, highlight)) : Text(value)
+    return text
       .multilineTextAlignment(.leading)
       .fixedSize(horizontal: false, vertical: true)
       .contentShape(Rectangle())
