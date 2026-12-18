@@ -1356,6 +1356,9 @@ struct VocabularyTable: NSViewRepresentable {
       props[row.id] = p
       let host = NSHostingView(rootView: content(p, live: true))
       host.sizingOptions = []
+      // Rows sit inside the table and never use the window's safe area. In full screen its top inset
+      // is not zero, so every scroll step would make each visible row recompute it.
+      if #available(macOS 13.3, *) { host.safeAreaRegions = [] }
       hosts[row.id] = host
       return host
     }
