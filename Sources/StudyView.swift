@@ -489,7 +489,10 @@ struct StudyView: View {
       .background(Color.studyPaper.opacity(0.86), in: RoundedRectangle(cornerRadius: 10))
       .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.studyLine))
       .foregroundStyle(Color.studyMuted).disabled(book.folder == nil)
-      .onChange(of: wordSearchText) { if !$0.isEmpty { book.loadWordIndex() } }
+      .onChange(of: wordSearchText) { value in
+        if value.isEmpty { book.scheduleWordIndexRelease() }
+        else { book.holdWordIndex(); book.loadWordIndex() }
+      }
   }
 
   /// Dates that match the date filter and, while a word search is active, contain the word.

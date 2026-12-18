@@ -254,7 +254,7 @@ struct SettingsView: View {
   @ObservedObject var m: Reader
   @ObservedObject var speech: Speech
   private enum Page: CaseIterable {
-    case reading, connection, speech, loading, cache
+    case reading, connection, speech, loading, cache, other
 
     var label: (en: String, zh: String, icon: String, color: Color) {
       switch self {
@@ -263,6 +263,7 @@ struct SettingsView: View {
       case .speech: return ("Pronunciation", "发音", "waveform", .orange)
       case .loading: return ("Model Loading", "模型加载管理", "memorychip.fill", .teal)
       case .cache: return ("Storage & Cache", "存储与缓存", "internaldrive.fill", .gray)
+      case .other: return ("Other", "其他", "ellipsis.circle.fill", .purple)
       }
     }
   }
@@ -308,6 +309,7 @@ struct SettingsView: View {
           case .speech: speechSettings
           case .loading: loadingSettings
           case .cache: cacheSettings
+          case .other: otherSettings
           }
         }
         .formStyle(.grouped)
@@ -393,8 +395,17 @@ struct SettingsView: View {
       .font(.caption).foregroundStyle(.secondary)
   }
 
-  private func idleField(_ key: WritableKeyPath<Preferences, Double>) -> some View {
-    let label = m.t("Release after idle minutes", "空闲释放时间（分钟）")
+  @ViewBuilder private var otherSettings: some View {
+    Section(m.t("Word search", "单词搜索")) {
+      idleField(\.wordIndexMinutes, label: m.t("Release index after minutes", "搜索后释放索引（分钟）"))
+      Text(m.t("The word index loads on the first search. The countdown starts when the search box is cleared; the next search reads the sheets again.",
+               "单词索引在第一次搜索时才读取。清空搜索框后开始倒计时，到时释放，下次搜索会重新读取学习表。"))
+        .font(.caption).foregroundStyle(.secondary)
+    }
+  }
+
+  private func idleField(_ key: WritableKeyPath<Preferences, Double>, label custom: String? = nil) -> some View {
+    let label = custom ?? m.t("Release after idle minutes", "空闲释放时间（分钟）")
     return HStack {
       Text(label).accessibilityHidden(true)
       Spacer()

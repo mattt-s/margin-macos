@@ -459,7 +459,18 @@ func footprint(_ pid: Int32) -> UInt64 {
         String(marked.characters) == "Serendipity and serendipity" else { throw MarginError("Highlight failed") }
   book.deleteDay("2001-01-02") { _ in }
   guard book.datesContaining("serendipity") == ["2001-01-01"] else { throw MarginError("Deleted sheet still indexed") }
-  print("Lazy word index, matching, saves and deletion verified")
+  model.prefs.wordIndexMinutes = 0.01
+  book.holdWordIndex()
+  book.scheduleWordIndexRelease()
+  try await waitFor({ book.wordIndex == nil }, seconds: 3)
+  book.loadWordIndex()
+  try await waitFor({ book.wordIndex != nil }, seconds: 5)
+  model.prefs.wordIndexMinutes = 1
+  book.scheduleWordIndexRelease()
+  book.holdWordIndex()
+  try await Task.sleep(nanoseconds: 100_000_000)
+  guard book.wordIndex != nil else { throw MarginError("Held word index was released") }
+  print("Lazy word index, matching, saves, deletion and timed release verified")
 
   UserDefaults.standard.set(StudyView.VocabularyOrder.oldest.rawValue, forKey: "vocabularyOrder")
   let window = StudyWindow(contentRect: NSRect(x: 130, y: 140, width: 960, height: 600),

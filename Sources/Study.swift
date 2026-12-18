@@ -369,6 +369,7 @@ final class StudySheetWriter: @unchecked Sendable {
   @Published private(set) var wordIndex: [String: [StudyEntry]]?
   @Published private(set) var indexing = false
   private var indexTask: Task<Void, Never>?
+  private var releaseTask: Task<Void, Never>?
 
   init(reader: Reader) {
     self.reader = reader
@@ -379,10 +380,7 @@ final class StudySheetWriter: @unchecked Sendable {
 
   private func loadFolder(_ url: URL) {
     cancel()
-    indexTask?.cancel()
-    indexTask = nil
-    wordIndex = nil
-    indexing = false
+    releaseWordIndex()
     day = nil
     dates = []
     folder = nil
@@ -434,6 +432,34 @@ final class StudySheetWriter: @unchecked Sendable {
       self.indexing = false
       self.indexTask = nil
     }
+  }
+
+  /// Keeps the index while the search box has text.
+  func holdWordIndex() {
+    releaseTask?.cancel()
+    releaseTask = nil
+  }
+
+  /// Starts the release countdown from Settings › Other once the search box is cleared.
+  func scheduleWordIndexRelease() {
+    releaseTask?.cancel()
+    releaseTask = nil
+    guard wordIndex != nil || indexing else { return }
+    let seconds = max(0, reader.prefs.wordIndexMinutes * 60)
+    releaseTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      guard !Task.isCancelled else { return }
+      self?.releaseWordIndex()
+    }
+  }
+
+  func releaseWordIndex() {
+    releaseTask?.cancel()
+    releaseTask = nil
+    indexTask?.cancel()
+    indexTask = nil
+    indexing = false
+    wordIndex = nil
   }
 
   nonisolated static func readEntries(_ dates: [String], in folder: URL) -> [String: [StudyEntry]] {
