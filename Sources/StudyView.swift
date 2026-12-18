@@ -431,8 +431,15 @@ struct StudyView: View {
     case newest, oldest
 
     func rows(_ day: StudyDay) -> [StudyEntry] {
-      // Both manual additions and review copies append to the stored list.
+      // Manual additions and review copies append to the stored list. A word inserted under
+      // another one takes the stored slot that shows it right below that word.
       self == .newest ? Array(day.entries.reversed()) : day.entries
+    }
+
+    /// The stored index for a new entry that should show right below `anchor` in this order.
+    func index(below anchor: UUID, in day: StudyDay) -> Int? {
+      guard let index = day.entries.firstIndex(where: { $0.id == anchor }) else { return nil }
+      return self == .newest ? index : index + 1
     }
   }
   @AppStorage("vocabularyOrder") var vocabularyOrder = VocabularyOrder.newest
@@ -851,6 +858,21 @@ struct StudyView: View {
     }
   }
 
+  /// Inserts a word right below `anchor` as the list is currently sorted.
+  private func insert(_ raw: String, below anchor: StudyEntry) -> Bool {
+    let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty, let day = book.day, let index = vocabularyOrder.index(below: anchor.id, in: day)
+    else { return false }
+    if day.terms.contains(where: { StudyLine.key($0) == StudyLine.key(value) }) {
+      book.error = t("Already in this list.", "该词条已存在。")
+      return false
+    }
+    let entry = StudyEntry(term: value)
+    guard book.edit({ $0.entries.insert(entry, at: min(index, $0.entries.count)) }) else { return false }
+    addedEntryID = entry.id
+    return true
+  }
+
   private func vocabulary(_ day: StudyDay) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
@@ -879,7 +901,8 @@ struct StudyView: View {
       VocabularyTable(book: book, reader: reader, speech: speech, rows: vocabularyOrder.rows(day),
                       order: vocabularyOrder, added: addedEntryID, target: analysisTarget,
                       disabled: book.busy && book.selection.isEmpty, termWidth: CGFloat(termWidth),
-                      remove: { removing = $0 }, onAnalyze: { analysisTarget = $0 })
+                      remove: { removing = $0 }, insertBelow: { insert($0, below: $1) },
+                      onAnalyze: { analysisTarget = $0 })
         .onChange(of: book.selection) { value in
           if value.isEmpty { analysisTarget = nil }
         }
@@ -1037,6 +1060,7 @@ struct VocabularyTable: NSViewRepresentable {
   let disabled: Bool
   var termWidth: CGFloat = 182
   let remove: (StudyEntry) -> Void
+  var insertBelow: (String, StudyEntry) -> Bool = { _, _ in false }
   let onAnalyze: (CGRect?) -> Void
 
   final class Table: NSTableView {
@@ -1089,6 +1113,7 @@ struct VocabularyTable: NSViewRepresentable {
       let row = VocabularyRowContent(book: parent.book, reader: parent.reader, row: p.row,
         selected: p.selected, playing: p.playing, chinese: p.chinese, termWidth: p.termWidth,
         remove: { [weak self] in self?.parent.remove(p.row) },
+        insertBelow: { [weak self] in self?.parent.insertBelow($0, p.row) ?? false },
         onAnalyze: { [weak self] frame in self?.analyze(id, frame) })
         .equatable()
         .overlay(alignment: .bottom) { Color.studyLine.opacity(0.62).frame(height: 0.6).padding(.horizontal, 12) }
@@ -1550,6 +1575,8 @@ struct VocabularyRowContent: View, Equatable {
   let chinese: Bool
   var termWidth: CGFloat = 182
   let remove: () -> Void
+  /// Adds a word right below this one. Returns false when the word was not added.
+  var insertBelow: (String) -> Bool = { _ in false }
   enum Field: Hashable { case term, example(Int) }
   var onAnalyze: (CGRect?) -> Void = { _ in }
   @State private var textFrames: [Field: CGRect] = [:]
@@ -1571,7 +1598,9 @@ struct VocabularyRowContent: View, Equatable {
           row.term == active || row.examples.contains(active) else { return nil }
     return active
   }
-  private var expanded: Bool { hover || selected || reviewing || editing != nil || addedTo != nil }
+  private var expanded: Bool { hover || selected || reviewing || editing != nil || addedTo != nil || inserting }
+  @State private var inserting = false
+  @State private var newTerm = ""
   @State private var reviewing = false
   @State private var addedTo: String?
   @State private var text = ""
@@ -1651,76 +1680,115 @@ struct VocabularyRowContent: View, Equatable {
     }
   }
 
-  var body: some View {
-    HStack(alignment: .center, spacing: 8) {
-      Group {
-        if editing == .term { input }
-        else {
-          HStack(alignment: .firstTextBaseline, spacing: 5) {
-            StudyPronunciationButton(book: book, active: playing == row.term, text: row.term)
-            entryText(row.term, field: .term)
-              .font(.system(size: 17, weight: .semibold))
-              .foregroundStyle(selected ? Color.studyBlue : .studyInk)
-              .redacted(reason: reviewing ? .placeholder : [])
+  private func beginInsert() {
+    book.cancelAnalysis()
+    newTerm = ""
+    inserting = true
+  }
 
-          }
-        }
-      }.frame(width: termWidth, alignment: .leading)
-      VStack(alignment: .leading, spacing: 8) {
-        ForEach(row.examples.indices, id: \.self) { index in
-          if editing == .example(index) { input }
+  private func submitInsert() {
+    if insertBelow(newTerm) {
+      inserting = false
+      newTerm = ""
+    }
+  }
+
+  private var insertInput: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "arrow.turn.down.right").foregroundStyle(Color.studyMuted)
+      LookupInput(text: $newTerm, submit: submitInsert)
+        .frame(width: max(160, termWidth - 24), height: 38)
+        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.accentColor))
+      Button(t("Add", "添加"), action: submitInsert).buttonStyle(.borderedProminent)
+        .disabled(newTerm.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      Button(t("Cancel", "取消")) { inserting = false }
+      Text(t("Return to add", "回车添加")).foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+    }.controlSize(.small).padding(.top, 8)
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .center, spacing: 8) {
+        Group {
+          if editing == .term { input }
           else {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-              StudyPronunciationButton(book: book, active: playing == row.examples[index], text: row.examples[index])
-              entryText(row.examples[index], field: .example(index))
-                .font(.system(size: 15))
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+              StudyPronunciationButton(book: book, active: playing == row.term, text: row.term)
+              entryText(row.term, field: .term)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(selected ? Color.studyBlue : .studyInk)
+                .redacted(reason: reviewing ? .placeholder : [])
                 .contextMenu {
-                  Button(t("Edit example", "编辑例句")) { begin(.example(index), row.examples[index]) }
-                  Button(t("Remove example", "删除例句"), role: .destructive) { removeExample(index) }
+                  Button(t("Insert word below", "在下方插入单词")) { beginInsert() }
                 }
-              Spacer(minLength: 0)
-              Button(role: .destructive) { removeExample(index) } label: {
-                Image(systemName: "xmark.circle").frame(width: 18, height: 18)
-              }
-              .foregroundStyle(Color.studyMuted)
-              .opacity(expanded ? 1 : 0).disabled(editing != nil)
-              .help(t("Remove example", "删除例句"))
-              .accessibilityLabel(t("Remove example", "删除例句"))
+
             }
           }
+        }.frame(width: termWidth, alignment: .leading)
+        VStack(alignment: .leading, spacing: 8) {
+          ForEach(row.examples.indices, id: \.self) { index in
+            if editing == .example(index) { input }
+            else {
+              HStack(alignment: .firstTextBaseline, spacing: 6) {
+                StudyPronunciationButton(book: book, active: playing == row.examples[index], text: row.examples[index])
+                entryText(row.examples[index], field: .example(index))
+                  .font(.system(size: 15))
+                  .contextMenu {
+                    Button(t("Edit example", "编辑例句")) { begin(.example(index), row.examples[index]) }
+                    Button(t("Remove example", "删除例句"), role: .destructive) { removeExample(index) }
+                  }
+                Spacer(minLength: 0)
+                Button(role: .destructive) { removeExample(index) } label: {
+                  Image(systemName: "xmark.circle").frame(width: 18, height: 18)
+                }
+                .foregroundStyle(Color.studyMuted)
+                .opacity(expanded ? 1 : 0).disabled(editing != nil)
+                .help(t("Remove example", "删除例句"))
+                .accessibilityLabel(t("Remove example", "删除例句"))
+              }
+            }
+          }
+          if let addedTo {
+            Text(t("Added to ", "已加入 ") + addedTo).font(.caption).foregroundStyle(.green)
+          }
+          if editing == .example(row.examples.count) { input }
+          else if editing == nil {
+            Button { begin(.example(row.examples.count), "") } label: { Label(t("Add example", "追加例句"), systemImage: "plus") }
+              .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.studyMuted)
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading)
+        Button {
+          addedTo = nil
+          reviewing = true
+        } label: {
+          Image(systemName: addedTo == nil ? "plus.rectangle.on.rectangle" : "checkmark.circle.fill")
+            .foregroundStyle(addedTo == nil ? Color.accentColor : .green)
         }
-        if let addedTo {
-          Text(t("Added to ", "已加入 ") + addedTo).font(.caption).foregroundStyle(.green)
+        .opacity(expanded ? 1 : 0)
+        .help(t("Add for review", "加入复习")).disabled(editing != nil)
+        .accessibilityLabel(t("Add for review", "加入复习"))
+        .popover(isPresented: $reviewing, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+          ReviewEntryView(book: book, entry: row, date: book.reviewDate) { addedTo = $0 }
         }
-        if editing == .example(row.examples.count) { input }
-        else if editing == nil {
-          Button { begin(.example(row.examples.count), "") } label: { Label(t("Add example", "追加例句"), systemImage: "plus") }
-            .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Color.studyMuted)
+        .task(id: addedTo) {
+          guard addedTo != nil else { return }
+          try? await Task.sleep(nanoseconds: 3_000_000_000)
+          if !Task.isCancelled { addedTo = nil }
         }
-      }.frame(maxWidth: .infinity, alignment: .leading)
-      Button {
-        addedTo = nil
-        reviewing = true
-      } label: {
-        Image(systemName: addedTo == nil ? "plus.rectangle.on.rectangle" : "checkmark.circle.fill")
-          .foregroundStyle(addedTo == nil ? Color.accentColor : .green)
+        Button { beginInsert() } label: {
+          Image(systemName: "text.insert").frame(width: 24, height: 26)
+        }
+        .foregroundStyle(Color.studyMuted)
+        .opacity(expanded ? 1 : 0).disabled(editing != nil || inserting)
+        .help(t("Insert word below", "在下方插入单词")).accessibilityLabel(t("Insert word below", "在下方插入单词"))
+        Button(role: .destructive) { remove() } label: {
+          Image(systemName: "trash").frame(width: 24, height: 26)
+        }
+        .foregroundStyle(Color.studyMuted).disabled(editing != nil)
+        .help(t("Delete word", "删除词条")).accessibilityLabel(t("Delete word", "删除词条"))
       }
-      .opacity(expanded ? 1 : 0)
-      .help(t("Add for review", "加入复习")).disabled(editing != nil)
-      .accessibilityLabel(t("Add for review", "加入复习"))
-      .popover(isPresented: $reviewing, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
-        ReviewEntryView(book: book, entry: row, date: book.reviewDate) { addedTo = $0 }
-      }
-      .task(id: addedTo) {
-        guard addedTo != nil else { return }
-        try? await Task.sleep(nanoseconds: 3_000_000_000)
-        if !Task.isCancelled { addedTo = nil }
-      }
-      Button(role: .destructive) { remove() } label: {
-        Image(systemName: "trash").frame(width: 24, height: 26)
-      }
-      .foregroundStyle(Color.studyMuted).disabled(editing != nil)
-      .help(t("Delete word", "删除词条")).accessibilityLabel(t("Delete word", "删除词条"))
+      if inserting { insertInput }
     }.buttonStyle(.borderless).padding(.horizontal, 12).padding(.vertical, 8)
       .frame(minHeight: 48)
       .background(selected ? Color.studyPanel : hover ? .studySoft : .clear, in: RoundedRectangle(cornerRadius: 10))

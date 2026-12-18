@@ -91,7 +91,8 @@ import SwiftUI
   func reset() {
     generation = UUID()
     work?.cancel()
-    speech.stop()
+    // Opening or closing the input panel must not interrupt passage or dictation playback.
+    speech.stopPronunciation()
     input = ""
     selected = ""
     result = nil

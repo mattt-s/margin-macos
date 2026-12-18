@@ -232,6 +232,18 @@ func footprint(_ pid: Int32) -> UInt64 {
   }
   space()
   guard !speech.paused else { throw MarginError("Did not resume") }
+  // Opening and closing the input panel both reset the reader; dictation playback must keep going.
+  let heard = speech.elapsed
+  model.reset()
+  model.reset()
+  try await Task.sleep(nanoseconds: 300_000_000)
+  guard speech.studyIndex != nil, !speech.paused, speech.elapsed > heard else {
+    throw MarginError("Input panel interrupted dictation playback")
+  }
+  speech.speak("decision")
+  try await waitFor({ speech.studyIndex == nil }, seconds: 5)
+  model.reset()
+  guard speech.active == nil else { throw MarginError("Panel reset kept its pronunciation playing") }
   speech.stopStudy()
   show(.reading)
   func text(_ v: NSView) -> PassageSelectionView? {
@@ -705,7 +717,20 @@ func footprint(_ pid: Int32) -> UInt64 {
   book.edit { $0.entries[0].term = "oak"; $0.entries.append(StudyEntry(term: "bird")) }
   guard let edited = book.day, view.vocabularyOrder.rows(edited).map(\.term) == ["bird", "margin", "apple", "oak"]
   else { throw MarginError("Edits or additions changed insertion order") }
-  print("Newest, oldest, preference persistence, additions, edits and original sheet order verified")
+  for order in [StudyView.VocabularyOrder.newest, .oldest] {
+    guard let before = book.day, let anchor = before.entries.first(where: { $0.term == "apple" }),
+          let index = order.index(below: anchor.id, in: before) else { throw MarginError("Missing anchor") }
+    let word = order == .newest ? "pear" : "plum"
+    book.edit { $0.entries.insert(StudyEntry(term: word), at: index) }
+    guard let after = book.day, let shown = order.rows(after).map(\.term).firstIndex(of: "apple"),
+          order.rows(after).map(\.term)[shown + 1] == word else {
+      throw MarginError("Inserted word was not shown right below its anchor in \(order)")
+    }
+  }
+  guard book.day?.terms == ["oak", "pear", "apple", "plum", "margin", "bird"] else {
+    throw MarginError("Unexpected stored order after insertion: \(book.day?.terms ?? [])")
+  }
+  print("Newest, oldest, preference persistence, additions, insertion below a word, edits and original sheet order verified")
 }
 
 @MainActor func checkFullScreen(_ model: Reader) async throws {

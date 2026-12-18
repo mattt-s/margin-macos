@@ -174,6 +174,11 @@ import AppKit
     if queue != nil { stop() }
   }
 
+  /// Stops a pronunciation started from the input panel but leaves passage and dictation playback running.
+  func stopPronunciation() {
+    if queue == nil { stop() }
+  }
+
   private func startStudySentence() {
     guard let queue else { return }
     studyIndex = queue.index
