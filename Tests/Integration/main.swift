@@ -430,6 +430,75 @@ func footprint(_ pid: Int32) -> UInt64 {
   guard model.input.isEmpty else { throw MarginError("Close did not reset input") }
 }
 
+@MainActor func checkWordSearch(_ model: Reader, _ dir: URL) async throws {
+  let folder = dir.appendingPathComponent("word-search")
+  let fm = FileManager.default
+  try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+  var long = StudyDay(date: "2001-01-01")
+  long.entries = (1...120).map { StudyEntry(term: "entry \($0)") }
+  long.entries[30].term = "Serendipity"
+  var other = StudyDay(date: "2001-01-02")
+  other.entries = [StudyEntry(term: "mitigate", examples: ["A happy serendipity."])]
+  let newest = StudyDay(date: "2001-01-03")
+  for sheet in [long, other, newest] {
+    try JSONEncoder().encode(sheet).write(to: folder.appendingPathComponent(sheet.date + ".margin.json"))
+  }
+  model.useFolder(folder)
+  let book = StudyBook(reader: model)
+  try await waitFor({ book.folder == folder && book.day?.date == "2001-01-03" }, seconds: 5)
+  guard book.wordIndex == nil, !book.indexing else { throw MarginError("Word index loaded at launch") }
+  book.loadWordIndex()
+  try await waitFor({ book.wordIndex != nil }, seconds: 5)
+  guard book.datesContaining("serendipity") == ["2001-01-02", "2001-01-01"],
+        book.datesContaining("MITIG") == ["2001-01-02"], book.datesContaining("absent").isEmpty
+  else { throw MarginError("Word search matched wrong sheets") }
+  book.edit { $0.entries.append(StudyEntry(term: "newfound")) }
+  guard book.datesContaining("newfound") == ["2001-01-03"] else { throw MarginError("Saved word missing from index") }
+  let marked = StudyBook.highlighted("Serendipity and serendipity", "SERENDIPITY")
+  guard marked.runs.filter({ $0.backgroundColor != nil }).count == 2,
+        String(marked.characters) == "Serendipity and serendipity" else { throw MarginError("Highlight failed") }
+  book.deleteDay("2001-01-02") { _ in }
+  guard book.datesContaining("serendipity") == ["2001-01-01"] else { throw MarginError("Deleted sheet still indexed") }
+  model.prefs.wordIndexMinutes = 0.01
+  book.holdWordIndex()
+  book.scheduleWordIndexRelease()
+  try await waitFor({ book.wordIndex == nil }, seconds: 3)
+  book.loadWordIndex()
+  try await waitFor({ book.wordIndex != nil }, seconds: 5)
+  model.prefs.wordIndexMinutes = 1
+  book.scheduleWordIndexRelease()
+  book.holdWordIndex()
+  try await Task.sleep(nanoseconds: 100_000_000)
+  guard book.wordIndex != nil else { throw MarginError("Held word index was released") }
+  print("Lazy word index, matching, saves, deletion and timed release verified")
+
+  UserDefaults.standard.set(StudyView.VocabularyOrder.oldest.rawValue, forKey: "vocabularyOrder")
+  let window = StudyWindow(contentRect: NSRect(x: 130, y: 140, width: 960, height: 600),
+                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
+  defer { window.orderOut(nil) }
+  func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+  let host = NSHostingView(rootView: StudyView(book: book, reader: model, speech: model.speech, showStorage: {}))
+  window.contentView = host
+  window.makeKeyAndOrderFront(nil)
+  try await Task.sleep(nanoseconds: 500_000_000)
+  guard let field = descendants(host).compactMap({ $0 as? NSTextField }).first(where: { $0.placeholderString == "搜索单词" })
+  else { throw MarginError("Missing word search field") }
+  window.makeFirstResponder(field)
+  guard let editor = window.firstResponder as? NSTextView else { throw MarginError("Missing field editor") }
+  editor.insertText("serendipity", replacementRange: editor.selectedRange())
+  try await Task.sleep(nanoseconds: 300_000_000)
+  editor.insertNewline(nil)
+  try await waitFor({ book.day?.date == "2001-01-01" }, seconds: 2)
+  try await Task.sleep(nanoseconds: 800_000_000)
+  guard let table = descendants(host).compactMap({ $0 as? VocabularyTable.Table }).first
+  else { throw MarginError("Missing vocabulary table") }
+  let row = table.rect(ofRow: 30)
+  print("Match row", row, "visible", table.visibleRect)
+  guard table.visibleRect.minY > 0, table.visibleRect.contains(NSPoint(x: row.midX, y: row.midY))
+  else { throw MarginError("Matching row not scrolled into view") }
+  print("Word search opened the sheet and revealed the matching row")
+}
+
 @MainActor func checkDateSearch(_ model: Reader, _ dir: URL) throws {
   let folder = dir.appendingPathComponent("date-search")
   let fm = FileManager.default
@@ -1715,6 +1784,9 @@ private final class FullScreenTransition: @unchecked Sendable {
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "dictation-add" {
     return try await checkDictationAdd(model, dir)
+  }
+  if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "word-search" {
+    return try await checkWordSearch(model, dir)
   }
   if ProcessInfo.processInfo.environment["MARGIN_TEST"] == "date-search" {
     return try checkDateSearch(model, dir)

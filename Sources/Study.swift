@@ -365,6 +365,11 @@ final class StudySheetWriter: @unchecked Sendable {
   private var summaryTask: Task<Void, Never>?
   private var work: Task<Void, Never>?
   private var folderObserver: AnyCancellable?
+  /// Entries of every sheet, by date, for word search. Loaded on the first search, not at launch.
+  @Published private(set) var wordIndex: [String: [StudyEntry]]?
+  @Published private(set) var indexing = false
+  private var indexTask: Task<Void, Never>?
+  private var releaseTask: Task<Void, Never>?
 
   init(reader: Reader) {
     self.reader = reader
@@ -375,6 +380,7 @@ final class StudySheetWriter: @unchecked Sendable {
 
   private func loadFolder(_ url: URL) {
     cancel()
+    releaseWordIndex()
     day = nil
     dates = []
     folder = nil
@@ -407,6 +413,98 @@ final class StudySheetWriter: @unchecked Sendable {
 
   func matchingDates(_ prefix: String) -> [String] {
     prefix.isEmpty ? dates : dates.filter { $0.hasPrefix(prefix) }
+  }
+
+  /// Reads every sheet's entries in the background. Later saves keep the index current.
+  func loadWordIndex() {
+    guard wordIndex == nil, !indexing, let folder else { return }
+    indexing = true
+    let pending = dates
+    writer.sync {}
+    indexTask = Task { [weak self] in
+      let loaded = await Task.detached(priority: .userInitiated) { Self.readEntries(pending, in: folder) }.value
+      guard let self, !Task.isCancelled, self.folder == folder else { return }
+      var index = loaded
+      // The open sheet may have changed while the files were read.
+      if let day = self.day { index[day.date] = day.entries }
+      let known = Set(self.dates)
+      self.wordIndex = index.filter { known.contains($0.key) }
+      self.indexing = false
+      self.indexTask = nil
+    }
+  }
+
+  /// Keeps the index while the search box has text.
+  func holdWordIndex() {
+    releaseTask?.cancel()
+    releaseTask = nil
+  }
+
+  /// Starts the release countdown from Settings › Other once the search box is cleared.
+  func scheduleWordIndexRelease() {
+    releaseTask?.cancel()
+    releaseTask = nil
+    guard wordIndex != nil || indexing else { return }
+    let seconds = max(0, reader.prefs.wordIndexMinutes * 60)
+    releaseTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      guard !Task.isCancelled else { return }
+      self?.releaseWordIndex()
+    }
+  }
+
+  func releaseWordIndex() {
+    releaseTask?.cancel()
+    releaseTask = nil
+    indexTask?.cancel()
+    indexTask = nil
+    indexing = false
+    wordIndex = nil
+  }
+
+  nonisolated static func readEntries(_ dates: [String], in folder: URL) -> [String: [StudyEntry]] {
+    struct Sheet: Decodable { let entries: [StudyEntry] }
+    var result: [String: [StudyEntry]] = [:]
+    for date in dates {
+      guard let data = try? Data(contentsOf: folder.appendingPathComponent(date + ".margin.json")),
+            let sheet = try? JSONDecoder().decode(Sheet.self, from: data) else { continue }
+      result[date] = sheet.entries
+    }
+    return result
+  }
+
+  private nonisolated static let searchOptions: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+
+  nonisolated static func contains(_ text: String, _ query: String) -> Bool {
+    !query.isEmpty && text.range(of: query, options: searchOptions) != nil
+  }
+
+  nonisolated static func matches(_ entry: StudyEntry, _ query: String) -> Bool {
+    contains(entry.term, query) || entry.examples.contains { contains($0, query) }
+  }
+
+  /// Dates whose sheets contain `query` in a word or an example, newest first. Empty until the index loads.
+  func datesContaining(_ query: String) -> [String] {
+    guard let wordIndex, !query.isEmpty else { return [] }
+    return dates.filter { wordIndex[$0]?.contains { Self.matches($0, query) } == true }
+  }
+
+  /// `text` with every occurrence of `query` on a yellow background.
+  nonisolated static func highlighted(_ text: String, _ query: String) -> AttributedString {
+    guard !query.isEmpty else { return AttributedString(text) }
+    var result = AttributedString()
+    var rest = text.startIndex
+    while rest < text.endIndex, let found = text.range(of: query, options: searchOptions, range: rest..<text.endIndex),
+          !found.isEmpty {
+      result.append(AttributedString(String(text[rest..<found.lowerBound])))
+      var mark = AttributedString(String(text[found]))
+      mark.backgroundColor = .yellow
+      mark.foregroundColor = .black
+      result.append(mark)
+      rest = found.upperBound
+    }
+    result.append(AttributedString(String(text[rest...])))
+    return result
   }
 
   func findDate(_ text: String) -> String? {
@@ -455,6 +553,7 @@ final class StudySheetWriter: @unchecked Sendable {
         throw error
       }
       dates.remove(at: index)
+      wordIndex?[date] = nil
       error = ""
       if current {
         day = nil
@@ -509,6 +608,7 @@ final class StudySheetWriter: @unchecked Sendable {
         try writer.sync { try data.write(to: url, options: creating ? .withoutOverwriting : .atomic) }
       }
       if select { day = value }
+      if wordIndex != nil { wordIndex?[value.date] = value.entries }
       error = ""
       if !dates.contains(value.date) { dates.append(value.date); dates.sort(by: >) }
       if export {

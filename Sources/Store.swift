@@ -29,6 +29,12 @@ struct Preferences: Codable, Equatable {
     get { ollamaIdleMinutes ?? speechIdleMinutes }
     set { ollamaIdleMinutes = newValue }
   }
+  /// Minutes after the word search box is cleared before the word index is released.
+  var searchIndexMinutes: Double?
+  var wordIndexMinutes: Double {
+    get { searchIndexMinutes ?? 1 }
+    set { searchIndexMinutes = newValue }
+  }
   var textEnabled = true, audioEnabled = true, textDays = 7, audioDays = 30, audioMB = 128
   static let speeds = [0.75, 1.0, 1.25]
   static let voices = ["af_heart", "af_bella", "am_michael", "bf_emma", "bf_isabella", "bm_george"]
