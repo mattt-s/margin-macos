@@ -569,6 +569,10 @@ struct StudyView: View {
   }
 
   @AppStorage("studySidebarVisible") private var sidebarVisible = true
+  @State private var fullScreen = false
+  /// Room above the date header. Only a windowed sheet with the sidebar hidden has the window
+  /// buttons over the header's corner; elsewhere the header can sit near the top edge.
+  private var headerTop: CGFloat { fullScreen || sidebarVisible ? 12 : 30 }
   @AppStorage("markPassageTerms") private var markTerms = true
   @State private var reference: Int?
 
@@ -816,12 +820,19 @@ struct StudyView: View {
         if !book.error.isEmpty && book.selection.isEmpty {
           Text(book.error).foregroundStyle(.red).textSelection(.enabled)
         }
-      }.padding(.horizontal, 24).padding(.top, 30).padding(.bottom, 18).frame(minWidth: 540, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      }.padding(.horizontal, 24).padding(.top, headerTop).padding(.bottom, 18).frame(minWidth: 540, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
     .foregroundStyle(Color.studyInk).tint(Color.studyBlue).background(Color.studyPaper)
     .frame(minWidth: 770, minHeight: 530)
     .ignoresSafeArea(.container, edges: .top)
     .onChange(of: book.day?.date) { _ in term = ""; page = .words; reference = nil }
+    .onAppear { fullScreen = NSApp.windows.contains { $0 is StudyWindow && $0.styleMask.contains(.fullScreen) } }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) {
+      if $0.object is StudyWindow { fullScreen = true }
+    }
+    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) {
+      if $0.object is StudyWindow { fullScreen = false }
+    }
     .onChange(of: book.folder) { _ in
       term = ""
       calendarVisible = false
@@ -1356,6 +1367,9 @@ struct VocabularyTable: NSViewRepresentable {
       props[row.id] = p
       let host = NSHostingView(rootView: content(p, live: true))
       host.sizingOptions = []
+      // Rows sit inside the table and never use the window's safe area. In full screen its top inset
+      // is not zero, so every scroll step would make each visible row recompute it.
+      if #available(macOS 13.3, *) { host.safeAreaRegions = [] }
       hosts[row.id] = host
       return host
     }
